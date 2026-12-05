@@ -1,0 +1,212 @@
+"""Score staged base or tuned checkpoints on one seed of B1 and fixed B6 slices.
+
+Stage B6 with scripts/stage_eval_assets.py and place the model in a local
+directory or the HF cache. For base, omit --adapter. For a tuned checkpoint,
+use its full model directory or pass the staged LoRA directory with --adapter.
+Use the same three distinct seeds, split, engine and assets for both
+candidates, each with its own --out. A seed changes the C2 sample only. For a tuned checkpoint, pass the base
+run's template_sha256 to --expect-template-sha. Compare saved outputs with
+policyforge.eval.comparison.
+
+Development uses data/dev/b6. Final uses data/heldout/b6 and requires
+--split final --allow-heldout, which enables C2's heldout generator. Keep
+final predictions with the heldout material. Predictions include raw replies
+and B1 case results. A run is complete when metrics.json has been written.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+from random import Random
+
+from policyforge.world.generator import VERSION, generate_scenarios
+from policyforge.world.types import Amendment
+
+from .b1 import prepare_amendment, score_prepared, summarize
+from .b6 import assess_reply, asset_dir, load_slices
+from .backends import LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, _offline_environment, load_local_backend
+from .comparison import wilson_ci
+from .compile import compiler_prompt, extract_program
+
+AMENDMENTS_PER_SEED = 120
+AMENDMENT_BLOCK_SIZE = 24
+STABILITY_CASES = 17
+VERSIONS = ("old", "new")
+
+
+def _fresh_items(split: str, seed: int, allow_heldout: bool, count: int):
+    world_split = "heldout" if split == "final" else "dev"
+    for scenario in generate_scenarios(world_split, count, seed,
+                                       allow_heldout=allow_heldout):
+        stability_cases = []
+        if scenario.edit_kind == "rewrite":
+            cases = list(scenario.family.cases())
+            stability_cases = Random(scenario.id).sample(cases, min(len(cases), STABILITY_CASES))
+        yield prepare_amendment(scenario.amendment(), stability_cases)
+
+
+def _replies(backend, prompts: list[str]) -> list[str]:
+    replies = []
+    for start in range(0, len(prompts), LOCAL_BATCH_SIZE):
+        batch = prompts[start:start + LOCAL_BATCH_SIZE]
+        generated = backend.generate(batch)
+        if len(generated) != len(batch) or any(not isinstance(reply, str) for reply in generated):
+            raise ValueError("local backend returned an invalid batch")
+        replies.extend(generated)
+    return replies
+
+
+def _adjudicated_items(path: Path):
+    seen = set()
+    with path.open(encoding="utf-8") as source:
+        for index, line in enumerate(source, 1):
+            if not line.strip():
+                continue
+            try:
+                raw = json.loads(line)
+                amendment = Amendment.from_dict(raw)
+                if amendment.split not in ("dev", "screen") or amendment.id in seen:
+                    raise ValueError("expected a unique dev or screen amendment")
+                item = prepare_amendment(amendment, raw.get("stability_cases", []))
+                if not item.cases:
+                    raise ValueError("adjudicated rewrites require stability_cases")
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError(f"{path}:{index}: {error}") from error
+            seen.add(amendment.id)
+            yield item
+    if not seen:
+        raise ValueError(f"{path}: no adjudicated amendments")
+
+
+def _score_amendments(backend, prepared: list, seed: int, benchmark: str, output) -> dict:
+    rows = []
+    amendments_per_batch = LOCAL_BATCH_SIZE // len(VERSIONS)
+    for start in range(0, len(prepared), amendments_per_batch):
+        batch = prepared[start:start + amendments_per_batch]
+        prompts = [compiler_prompt(getattr(item.amendment, version).compiler_view())
+                   for item in batch for version in VERSIONS]
+        replies = iter(_replies(backend, prompts))
+        for item in batch:
+            versions = {version: next(replies) for version in VERSIONS}
+            programs = {version: extract_program(reply) for version, reply in versions.items()}
+            row = score_prepared(item, None, seed, submissions=programs)
+            for version, reply in versions.items():
+                row["versions"][version]["reply"] = reply
+            row.update(benchmark=benchmark, cases=item.cases)
+            rows.append(row)
+            output.write(json.dumps(row, allow_nan=False) + "\n")
+
+    inputs = [{"amendment": item.amendment.to_dict(), "cases": item.cases} for item in prepared]
+    encoded = json.dumps(inputs, sort_keys=True, allow_nan=False).encode()
+    return {**summarize(rows), "amendment_count": len(prepared),
+            "input_sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+def _commit() -> str | None:
+    if commit := os.environ.get("POLICYFORGE_EVAL_COMMIT"):
+        return commit
+    try:
+        revision = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[2],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return revision.stdout.strip() or None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True, help="staged checkpoint directory or cached HF model ID")
+    parser.add_argument("--adapter", type=Path, help="staged LoRA directory")
+    parser.add_argument("--seed", type=int, required=True, help="fresh C2 item seed")
+    parser.add_argument("--out", type=Path, required=True, help="directory for evaluation artifacts")
+    parser.add_argument("--split", choices=("dev", "final"), default="dev")
+    parser.add_argument("--allow-heldout", action="store_true", help="explicitly enable final-split generation")
+    parser.add_argument("--assets", type=Path, help="staged B6 directory for this split")
+    parser.add_argument("--engine", choices=("transformers", "vllm"), default="transformers")
+    parser.add_argument("--amendments", type=int, default=AMENDMENTS_PER_SEED,
+                        help="fresh amendments per seed (default: %(default)s, a multiple of 24)")
+    parser.add_argument("--adjudicated", type=Path, help="optional dev-only JSONL of adjudicated amendments")
+    parser.add_argument("--expect-template-sha", help="template_sha256 from the base metrics.json")
+    args = parser.parse_args(argv)
+    if args.amendments <= 0 or args.amendments % AMENDMENT_BLOCK_SIZE:
+        parser.error("--amendments must be a positive multiple of 24")
+    if args.adjudicated and args.split != "dev":
+        parser.error("--adjudicated is dev only")
+    if args.expect_template_sha and not re.fullmatch(r"[0-9a-fA-F]{64}", args.expect_template_sha):
+        parser.error("--expect-template-sha must be a SHA-256 hex digest")
+    if args.split == "final" and not args.allow_heldout:
+        parser.error("--split final requires --allow-heldout")
+    if any((args.out / name).exists() for name in ("predictions.jsonl", "metrics.json")):
+        parser.error("--out already contains evaluation artifacts")
+
+    started = time.monotonic()
+    _offline_environment()
+    try:
+        slices, manifest = load_slices(args.assets or asset_dir(Path("data"), args.split), args.split)
+        prepared = list(_fresh_items(args.split, args.seed, args.allow_heldout, args.amendments))
+        adjudicated = list(_adjudicated_items(args.adjudicated)) if args.adjudicated else []
+        backend = load_local_backend(args.model, args.adapter, args.engine,
+                                     expect_template_sha=args.expect_template_sha and args.expect_template_sha.lower())
+    except (OSError, ValueError, ImportError, KeyError) as error:
+        parser.error(str(error))
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    b6 = {}
+    with (args.out / "predictions.jsonl").open("x", encoding="utf-8") as output:
+        b1 = _score_amendments(backend, prepared, args.seed, "b1", output)
+        if adjudicated:
+            b1["b1_adjudicated"] = _score_amendments(
+                backend, adjudicated, args.seed, "b1_adjudicated", output,
+            )
+        for name, items in slices.items():
+            replies = _replies(backend, [item["prompt"] for item in items])
+            correct = parse_failures = 0
+            for item, reply in zip(items, replies, strict=True):
+                passed, parsed = assess_reply(name, item, reply)
+                correct += passed
+                parse_failures += not parsed
+                output.write(json.dumps({"benchmark": "b6", "slice": name, "id": item["id"],
+                                         "seed": args.seed, "reply": reply, "correct": passed,
+                                         "parsed": parsed}) + "\n")
+            count = len(items)
+            b6[name] = {"count": count, "correct": correct, "accuracy": correct / count,
+                        "parse_failures": parse_failures, "wilson_ci95": wilson_ci(correct, count)}
+
+    metrics = {
+        "status": "complete",
+        "seed": args.seed,
+        "seed_use": "C2 fresh-item sampling only; greedy decoding and frozen B6 slices do not use the seed",
+        "split": args.split,
+        "model": args.model,
+        "resolved_model_path": getattr(backend, "model_path", None),
+        "adapter": str(args.adapter.resolve()) if args.adapter else None,
+        **backend.template_fingerprint,
+        "generation": {"engine": backend.engine, "do_sample": False, "max_new_tokens": LOCAL_MAX_NEW_TOKENS,
+                       "batch_size": LOCAL_BATCH_SIZE, "enable_thinking": False,
+                       "replies_at_token_limit": backend.replies_at_token_limit},
+        "commit": _commit(),
+        "generator_version": VERSION,
+        "b6_manifest": manifest,
+        **b1,
+        "b6": b6,
+        "wall_seconds": time.monotonic() - started,
+    }
+    with (args.out / "metrics.json").open("x", encoding="utf-8") as output:
+        json.dump(metrics, output, indent=2, allow_nan=False)
+        output.write("\n")
+    regression = " ".join(f"{name}={result['correct']}/{result['count']}" for name, result in b6.items())
+    print(f"seed={args.seed} split={args.split} b1={metrics['b1']} {regression}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

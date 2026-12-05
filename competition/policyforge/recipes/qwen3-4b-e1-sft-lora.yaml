@@ -1,0 +1,51 @@
+# Derived from Halo's scripts/benchmarks/reference/configs/qwen3-4b-sft-lora-1gpu.yaml.
+# Organizer config introduced in Halo commit 5409f8974372e70c876700cbb5e3e77cc2762d12.
+# Use the pinned non-thinking checkpoint's native chat template.
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+model_revision: cdbee75f17c01a7cc42f958dc650907174af0554
+assistant_message_template: "<|im_start|>assistant\n"
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+dataset: /mnt/pf/data/e1/train.jsonl
+# Halo defaults to the "prompt" conversation column. dev.jsonl is reserved for offline eval.
+max_length: 2048
+train_on_completions_only: true
+remove_unused_columns: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+# Effective batch 16 on one GPU. Two passes over ~2–5k rows with conservative LoRA LR.
+per_device_train_batch_size: 2
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 2
+learning_rate: 1.0e-04  # organizer reference value for this LoRA row
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+average_tokens_across_devices: true
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 42
+data_seed: 42
+
+save_strategy: epoch
+eval_strategy: "no"
+# The Modal launcher overrides this with /mnt/pf/runs/<run-id>/checkpoints.
+output_dir: /mnt/pf/runs/e1-sft/checkpoints
+logging_steps: 10
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

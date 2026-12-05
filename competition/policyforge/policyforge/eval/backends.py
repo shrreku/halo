@@ -1,0 +1,386 @@
+"""Cached remote chat requests and offline batched inference from staged weights."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import tempfile
+import threading
+import time
+from contextlib import nullcontext
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from pathlib import Path
+from typing import Protocol
+from urllib.error import HTTPError, URLError
+from urllib.request import (HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler,
+                            Request, build_opener)
+
+from ._deadline import deadline
+
+
+class BackendError(RuntimeError):
+    """A failed or uncertain request, safe to include in run artifacts."""
+
+
+REQUEST_SCHEMA_VERSION = 1
+
+
+class _RetryableRequestError(BackendError):
+    """The connection failed before send, or the server rejected the request."""
+
+
+class _ConnectPhase:
+    def connect(self):
+        try:
+            super().connect()
+        except TimeoutError:
+            raise
+        except OSError as error:
+            raise _RetryableRequestError(
+                f"chat request failed during connect ({type(error).__name__})"
+            ) from None
+
+
+class _HTTPConnection(_ConnectPhase, HTTPConnection):
+    pass
+
+
+class _HTTPSConnection(_ConnectPhase, HTTPSConnection):
+    pass
+
+
+class _HTTPHandler(HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_HTTPConnection, req)
+
+
+class _HTTPSHandler(HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_HTTPSConnection, req, context=self._context)
+
+
+class ChatBackend(Protocol):
+    def chat(self, prompt: str, seed: int) -> str: ...
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class CachedChat:
+    """Reserve each key before sending and release it only on a known retryable failure."""
+
+    def __init__(self, url: str, model: str, cache_dir: Path, timeout: float,
+                 *, api_style: str, key: str | None = None, cpu_only: bool = False):
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("chat timeout must be finite and positive")
+        self.url = url
+        self.model = model
+        self.timeout = timeout
+        self.api_style = api_style
+        self.key = key
+        self.cpu_only = cpu_only
+        endpoint = hashlib.sha256(f"{api_style}:{url}:{cpu_only}".encode()).hexdigest()
+        self.cache_dir = Path(cache_dir) / endpoint
+        self.opener = build_opener(ProxyHandler({}), _NoRedirect(), _HTTPHandler(), _HTTPSHandler())
+
+    def chat(self, prompt: str, seed: int) -> str:
+        body = json.dumps(self._body(prompt, seed), sort_keys=True).encode()
+        legacy_identity = {"model": self.model, "prompt_hash": hashlib.sha256(prompt.encode()).hexdigest(),
+                           "seed": seed}
+        identity = {**legacy_identity, "request_schema_version": REQUEST_SCHEMA_VERSION,
+                    "request_hash": hashlib.sha256(body).hexdigest()}
+        key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            response_path = self.cache_dir / f"{key}.json"
+            reservation_path = self.cache_dir / f"{key}.reserved"
+            if response_path.exists():
+                return self._read_cached(response_path)
+
+            legacy_key = hashlib.sha256(json.dumps(legacy_identity, sort_keys=True).encode()).hexdigest()
+            if ((self.cache_dir / f"{legacy_key}.reserved").exists()
+                    and not (self.cache_dir / f"{legacy_key}.json").exists()):
+                raise BackendError("legacy request already reserved; no completed response")
+
+            try:
+                with reservation_path.open("x") as reservation:
+                    json.dump(identity, reservation)
+                    reservation.flush()
+                    os.fsync(reservation.fileno())
+            except FileExistsError:
+                if response_path.exists():
+                    return self._read_cached(response_path)
+                raise BackendError("request already reserved; no completed response") from None
+
+            started = time.monotonic()
+            try:
+                reply, usage = self._request(body)
+            except _RetryableRequestError:
+                reservation_path.unlink()
+                raise
+
+            result = {**identity, "reply": reply, "usage": usage,
+                      "latency_seconds": time.monotonic() - started}
+            temp_path = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", dir=self.cache_dir, delete=False) as temp:
+                    temp_path = Path(temp.name)
+                    json.dump(result, temp)
+                    temp.flush()
+                    os.fsync(temp.fileno())
+                os.replace(temp_path, response_path)
+            finally:
+                if temp_path is not None:
+                    temp_path.unlink(missing_ok=True)
+        except OSError as error:
+            raise BackendError(f"chat cache failed ({type(error).__name__})") from None
+        return reply
+
+    @staticmethod
+    def _read_cached(path: Path) -> str:
+        try:
+            reply = json.loads(path.read_text())["reply"]
+        except (OSError, ValueError, KeyError, TypeError):
+            raise BackendError("cached response unreadable") from None
+        if not isinstance(reply, str):
+            raise BackendError("cached response invalid")
+        return reply
+
+    def _body(self, prompt: str, seed: int) -> dict:
+        body = {"model": self.model, "messages": [{"role": "user", "content": prompt}],
+                "stream": False}
+        options = {"temperature": 0, "seed": seed}
+        if self.api_style == "ollama":
+            body["options"] = {**options, "num_predict": 2048}
+            if self.cpu_only:
+                body["options"]["num_gpu"] = 0
+        else:
+            body.update(options, max_tokens=2048)
+        return body
+
+    def _request(self, body: bytes) -> tuple[str, dict]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_style != "ollama":
+            headers["Authorization"] = f"Bearer {self.key}"
+        try:
+            request = Request(self.url, data=body, headers=headers)
+            limit = nullcontext()
+            if threading.current_thread() is threading.main_thread():
+                limit = deadline(self.timeout, BackendError("chat request timed out"))
+            with limit:
+                try:
+                    response = self.opener.open(request, timeout=self.timeout)
+                except HTTPError as error:
+                    error.close()
+                    if error.code == 429 or 500 <= error.code < 600:
+                        raise _RetryableRequestError(f"chat request rejected (HTTP {error.code})") from None
+                    raise
+                except ConnectionRefusedError:
+                    raise _RetryableRequestError("chat request failed (ConnectionRefusedError)") from None
+                except URLError as error:
+                    if isinstance(error.reason, ConnectionRefusedError):
+                        raise _RetryableRequestError("chat request failed (ConnectionRefusedError)") from None
+                    raise
+                with response:
+                    raw = response.read(2_000_001)
+            if len(raw) > 2_000_000:
+                raise ValueError("chat response too large")
+            payload = json.loads(raw)
+            if self.api_style == "ollama":
+                reply = payload["message"]["content"]
+                tokens = {"prompt_tokens": payload.get("prompt_eval_count"),
+                          "completion_tokens": payload.get("eval_count")}
+            else:
+                reply = payload["choices"][0]["message"]["content"]
+                usage = payload.get("usage") or {}
+                tokens = {k: usage.get(k) for k in ("prompt_tokens", "completion_tokens")}
+            if not isinstance(reply, str):
+                raise ValueError("expected message text")
+        except (OSError, HTTPException, ValueError, TypeError, KeyError, IndexError,
+                AttributeError, RecursionError) as error:
+            raise BackendError(f"chat request failed ({type(error).__name__})") from None
+        return reply, {k: v for k, v in tokens.items() if type(v) is int and v >= 0}
+
+
+class OllamaBackend(CachedChat):
+    def __init__(self, cache_dir: Path, model: str = "qwen3:4b-instruct", timeout: float = 120,
+                 *, cpu_only: bool = False):
+        super().__init__("http://localhost:11434/api/chat", model, cache_dir, timeout,
+                         api_style="ollama", cpu_only=cpu_only)
+
+
+class OpenAICompatibleBackend(CachedChat):
+    """Read OPENAI_BASE_URL and the secret named by OPENAI_API_KEY_ENV."""
+
+    def __init__(self, cache_dir: Path, model: str, timeout: float = 120):
+        key_name = os.environ.get("OPENAI_API_KEY_ENV", "OPENAI_API_KEY")
+        base_url = os.environ.get("OPENAI_BASE_URL")
+        key = os.environ.get(key_name)
+        if not base_url or not key:
+            raise ValueError("OpenAI-compatible endpoint or API key is missing")
+        super().__init__(base_url.rstrip("/") + "/chat/completions", model, cache_dir, timeout,
+                         api_style="openai", key=key)
+
+
+LOCAL_MAX_NEW_TOKENS = 512
+LOCAL_BATCH_SIZE = 8
+
+
+def _offline_environment() -> None:
+    # Set these before importing any HF integrations, which read flags at import time.
+    for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_DATASETS_OFFLINE",
+                 "HF_HUB_DISABLE_IMPLICIT_TOKEN", "HF_HUB_DISABLE_TELEMETRY", "VLLM_NO_USAGE_STATS"):
+        os.environ[name] = "1"
+
+
+def _local_model_path(model: str) -> Path:
+    path = Path(model).expanduser()
+    if path.is_dir():
+        path = path.absolute()
+    elif path.is_absolute() or model.startswith(("./", "../", "~")):
+        raise ValueError(f"model directory is missing: {model}")
+    else:
+        from huggingface_hub import snapshot_download
+
+        path = Path(snapshot_download(model, local_files_only=True, token=False))
+    if not (path / "config.json").is_file() or (path / "adapter_config.json").is_file():
+        raise ValueError("model must contain a full checkpoint; pass LoRA separately with --adapter")
+    return path
+
+
+class _LocalChat:
+    replies_at_token_limit = 0
+
+    def _render(self, prompt: str) -> str:
+        # Qwen3 supports this switch. Templates without a thinking mode ignore it.
+        return self.tokenizer.apply_chat_template(
+            [{"role": "user", "content": prompt}], tokenize=False,
+            add_generation_prompt=True, enable_thinking=False,
+        )
+
+    def _encode(self, prompt: str) -> list[int]:
+        return self.tokenizer.encode(self._render(prompt), add_special_tokens=False)
+
+    def _template_fingerprint(self, model: Path) -> dict:
+        """Hash a fixed rendered eval chat and local tokenizer assets by relative path."""
+        rendered = self._render("PolicyForge tokenizer fingerprint v1.")
+        rendered_sha = hashlib.sha256(rendered.encode()).hexdigest()
+        files = set()
+        for pattern in ("tokenizer*", "chat_template*", "chat_templates/*.jinja", "vocab.*",
+                        "merges.*", "special_tokens_map.json", "added_tokens.json", "*.model",
+                        "*.tiktoken", "tekken.json", "spiece.*", "sentencepiece*"):
+            files.update(path for path in model.glob(pattern) if path.is_file())
+        file_hashes = {}
+        for path in sorted(files):
+            with path.open("rb") as source:
+                file_hashes[path.relative_to(model).as_posix()] = hashlib.file_digest(source, "sha256").hexdigest()
+        parts = {"rendered_sha256": rendered_sha, "tokenizer_file_sha256": file_hashes}
+        return {"template_sha256": hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest(),
+                **parts}
+
+
+def _hits_token_limit(tokens: list[int], eos_ids: set[int]) -> bool:
+    # Transformers pads rows that finish before other rows in a batch.
+    return len(tokens) == LOCAL_MAX_NEW_TOKENS and eos_ids.isdisjoint(tokens[:-1])
+
+
+class TransformersBackend(_LocalChat):
+    engine = "transformers"
+
+    def __init__(self, model: Path, adapter: Path | None):
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        self.torch = torch
+        self.tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True, token=False)
+        self.tokenizer.padding_side = "left"
+        if self.tokenizer.pad_token_id is None:
+            self.tokenizer.pad_token = self.tokenizer.eos_token
+        if self.tokenizer.pad_token_id is None:
+            raise ValueError("tokenizer has neither a padding nor an EOS token")
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        dtype = torch.bfloat16 if self.device == "cuda" and torch.cuda.is_bf16_supported() else (
+            torch.float16 if self.device == "cuda" else torch.float32
+        )
+        weights = AutoModelForCausalLM.from_pretrained(
+            model, torch_dtype=dtype, local_files_only=True, token=False,
+        )
+        if adapter is not None:
+            from peft import PeftModel
+
+            weights = PeftModel.from_pretrained(weights, str(adapter), local_files_only=True, token=False)
+        self.weights = weights.to(self.device).eval()
+
+    def generate(self, prompts: list[str]) -> list[str]:
+        batch = self.tokenizer.pad(
+            [{"input_ids": self._encode(prompt)} for prompt in prompts],
+            padding=True, return_attention_mask=True, return_tensors="pt",
+        ).to(self.device)
+        with self.torch.inference_mode():
+            generated = self.weights.generate(
+                **batch, do_sample=False, num_beams=1, max_new_tokens=LOCAL_MAX_NEW_TOKENS,
+                pad_token_id=self.tokenizer.pad_token_id,
+            )
+        new_tokens = generated[:, batch["input_ids"].shape[1]:]
+        eos = self.weights.generation_config.eos_token_id
+        eos_ids = set(eos if isinstance(eos, (list, tuple)) else [] if eos is None else [eos])
+        self.replies_at_token_limit += sum(_hits_token_limit(tokens, eos_ids) for tokens in new_tokens.tolist())
+        return self.tokenizer.batch_decode(
+            new_tokens, skip_special_tokens=True,
+            clean_up_tokenization_spaces=False,
+        )
+
+
+class VLLMBackend(_LocalChat):
+    engine = "vllm"
+
+    def __init__(self, model: Path, adapter: Path | None):
+        from vllm import LLM, SamplingParams
+
+        options = {}
+        self.lora_request = None
+        if adapter is not None:
+            from vllm.lora.request import LoRARequest
+
+            config = json.loads((adapter / "adapter_config.json").read_text())
+            rank = max([config["r"], *config.get("rank_pattern", {}).values()])
+            supported = (8, 16, 32, 64, 128, 256, 320, 512)
+            max_rank = next((value for value in supported if value >= rank), None)
+            if max_rank is None:
+                raise ValueError("LoRA rank exceeds vLLM's supported range")
+            options.update(enable_lora=True, max_lora_rank=max_rank)
+            self.lora_request = LoRARequest("policyforge", 1, str(adapter))
+        self.weights = LLM(model=str(model), tokenizer=str(model), trust_remote_code=False, **options)
+        self.tokenizer = self.weights.get_tokenizer()
+        self.params = SamplingParams(temperature=0, max_tokens=LOCAL_MAX_NEW_TOKENS)
+
+    def generate(self, prompts: list[str]) -> list[str]:
+        requests = [{"prompt_token_ids": self._encode(prompt)} for prompt in prompts]
+        results = self.weights.generate(requests, self.params, lora_request=self.lora_request, use_tqdm=False)
+        outputs = [result.outputs[0] for result in results]
+        self.replies_at_token_limit += sum(len(result.token_ids) >= LOCAL_MAX_NEW_TOKENS for result in outputs)
+        return [result.text for result in outputs]
+
+
+def load_local_backend(model: str, adapter: Path | None, engine: str, *, expect_template_sha: str | None = None):
+    """Use staged weights only. Local inference has no request cache or replay ledger."""
+    _offline_environment()
+    model_path = _local_model_path(model)
+    if adapter is not None:
+        adapter = adapter.resolve(strict=True)
+        config = json.loads((adapter / "adapter_config.json").read_text())
+        if config.get("peft_type") != "LORA":
+            raise ValueError("--adapter must be a staged LoRA adapter")
+        if not (adapter / "adapter_model.safetensors").is_file():
+            raise ValueError("--adapter must contain adapter_model.safetensors")
+    backend = {"transformers": TransformersBackend, "vllm": VLLMBackend}[engine](model_path, adapter)
+    backend.template_fingerprint = backend._template_fingerprint(model_path)
+    observed = backend.template_fingerprint["template_sha256"]
+    if expect_template_sha is not None and observed != expect_template_sha:
+        raise ValueError(f"template/tokenizer SHA-256 mismatch: expected {expect_template_sha}, got {observed}")
+    backend.model_path = str(model_path)
+    return backend

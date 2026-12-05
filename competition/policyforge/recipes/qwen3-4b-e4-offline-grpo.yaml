@@ -1,0 +1,36 @@
+# Run with Halo's scripts/training/grpo/offline.py. Point this at the merged E1 export.
+model_name_or_path: /mnt/pf/models/e1-merged
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# Use edit_targeted.jsonl for the matched edit-targeted arm.
+dataset: /mnt/pf/data/e4/ordinary.jsonl
+# Qwen chat-formatted prompts reach 801 tokens in E1 train and 670 on the hand-written screen.
+max_prompt_length: 896
+max_completion_length: 2048
+loss_type: dapo
+initial_min_log_prob: -0.5
+remove_unused_columns: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+learning_rate: 5.0e-06
+num_train_epochs: 1
+train_sampling_strategy: sequential
+seed: 42
+data_seed: 42
+save_strategy: epoch
+eval_strategy: "no"
+output_dir: /mnt/pf/runs/e4-offline-grpo/checkpoints
+report_to: none

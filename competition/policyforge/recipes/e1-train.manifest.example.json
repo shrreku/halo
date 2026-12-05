@@ -1,0 +1,66 @@
+{
+  "amendments": 8000,
+  "candidates": 16000,
+  "counts": {
+    "edit_kind": {
+      "boundary": 1831,
+      "exception": 2211,
+      "override": 2219,
+      "relax": 2121,
+      "rewrite": 1897,
+      "tighten": 2118
+    },
+    "family": {
+      "access_role": 769,
+      "baggage_fee": 775,
+      "expense_approval": 787,
+      "grants": 775,
+      "hotel": 769,
+      "insurance": 776,
+      "library": 770,
+      "licence_return": 778,
+      "museum": 761,
+      "payroll": 774,
+      "rental_deposit": 777,
+      "school": 790,
+      "subscription": 760,
+      "telecom": 791,
+      "transit": 762,
+      "warranty": 783
+    },
+    "renderer": {
+      "layered": 4184,
+      "numbered": 4167,
+      "unless": 4046
+    },
+    "shape": {
+      "additive": 2324,
+      "bands": 2340,
+      "conversion": 2336,
+      "scoped": 2306,
+      "threshold": 3091
+    }
+  },
+  "duplicates": 3603,
+  "examples": 12397,
+  "generated_with": [
+    "policyforge.world.generator",
+    "policyforge.train.sft_data"
+  ],
+  "generator_version": "c2-v6",
+  "reject_reasons": {},
+  "rejects": 0,
+  "seed": 17,
+  "sha256": "6b3fa4bdfcef983dd69267e02896bfd21fc6370713eb8918622d8ff0cba63362",
+  "split": "train",
+  "token_lengths": {
+    "includes_chat_template": true,
+    "max": 1566,
+    "mean": 702.68,
+    "method": "tokenizer",
+    "min": 373,
+    "model": "Qwen/Qwen3-4B-Instruct-2507",
+    "p95": 1522,
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554"
+  }
+}

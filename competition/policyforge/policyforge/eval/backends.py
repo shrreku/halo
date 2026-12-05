@@ -74,7 +74,8 @@ class CachedChat:
     """Reserve each key before sending and release it only on a known retryable failure."""
 
     def __init__(self, url: str, model: str, cache_dir: Path, timeout: float,
-                 *, api_style: str, key: str | None = None, cpu_only: bool = False):
+                 *, api_style: str, key: str | None = None, cpu_only: bool = False,
+                 think: bool | str | None = None, max_tokens: int = 2048):
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("chat timeout must be finite and positive")
         self.url = url
@@ -83,17 +84,29 @@ class CachedChat:
         self.api_style = api_style
         self.key = key
         self.cpu_only = cpu_only
+        # Ollama's think switch (bool or low/medium/high); None leaves the model default and the request unchanged.
+        self.think = think
+        self.max_tokens = max_tokens
         endpoint = hashlib.sha256(f"{api_style}:{url}:{cpu_only}".encode()).hexdigest()
         self.cache_dir = Path(cache_dir) / endpoint
         self.opener = build_opener(ProxyHandler({}), _NoRedirect(), _HTTPHandler(), _HTTPSHandler())
 
-    def chat(self, prompt: str, seed: int) -> str:
+    def _identity(self, prompt: str, seed: int) -> tuple[bytes, dict, dict, str]:
         body = json.dumps(self._body(prompt, seed), sort_keys=True).encode()
         legacy_identity = {"model": self.model, "prompt_hash": hashlib.sha256(prompt.encode()).hexdigest(),
                            "seed": seed}
         identity = {**legacy_identity, "request_schema_version": REQUEST_SCHEMA_VERSION,
                     "request_hash": hashlib.sha256(body).hexdigest()}
         key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        return body, legacy_identity, identity, key
+
+    def cached_reply(self, prompt: str, seed: int) -> str | None:
+        """Read-only lookup: return the completed reply or None; never reserves, creates or sends."""
+        path = self.cache_dir / f"{self._identity(prompt, seed)[3]}.json"
+        return self._read_cached(path) if path.exists() else None
+
+    def chat(self, prompt: str, seed: int) -> str:
+        body, legacy_identity, identity, key = self._identity(prompt, seed)
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             response_path = self.cache_dir / f"{key}.json"
@@ -118,13 +131,15 @@ class CachedChat:
 
             started = time.monotonic()
             try:
-                reply, usage = self._request(body)
+                reply, usage, thinking = self._request(body)
             except _RetryableRequestError:
                 reservation_path.unlink()
                 raise
 
             result = {**identity, "reply": reply, "usage": usage,
                       "latency_seconds": time.monotonic() - started}
+            if thinking:
+                result["thinking"] = thinking
             temp_path = None
             try:
                 with tempfile.NamedTemporaryFile(mode="w", dir=self.cache_dir, delete=False) as temp:
@@ -155,14 +170,16 @@ class CachedChat:
                 "stream": False}
         options = {"temperature": 0, "seed": seed}
         if self.api_style == "ollama":
-            body["options"] = {**options, "num_predict": 2048}
+            body["options"] = {**options, "num_predict": self.max_tokens}
             if self.cpu_only:
                 body["options"]["num_gpu"] = 0
+            if self.think is not None:
+                body["think"] = self.think
         else:
-            body.update(options, max_tokens=2048)
+            body.update(options, max_tokens=self.max_tokens)
         return body
 
-    def _request(self, body: bytes) -> tuple[str, dict]:
+    def _request(self, body: bytes) -> tuple[str, dict, str | None]:
         headers = {"Content-Type": "application/json"}
         if self.api_style != "ollama":
             headers["Authorization"] = f"Bearer {self.key}"
@@ -190,8 +207,10 @@ class CachedChat:
             if len(raw) > 2_000_000:
                 raise ValueError("chat response too large")
             payload = json.loads(raw)
+            thinking = None
             if self.api_style == "ollama":
                 reply = payload["message"]["content"]
+                thinking = payload["message"].get("thinking")
                 tokens = {"prompt_tokens": payload.get("prompt_eval_count"),
                           "completion_tokens": payload.get("eval_count")}
             else:
@@ -203,14 +222,16 @@ class CachedChat:
         except (OSError, HTTPException, ValueError, TypeError, KeyError, IndexError,
                 AttributeError, RecursionError) as error:
             raise BackendError(f"chat request failed ({type(error).__name__})") from None
-        return reply, {k: v for k, v in tokens.items() if type(v) is int and v >= 0}
+        if not isinstance(thinking, str):
+            thinking = None
+        return reply, {k: v for k, v in tokens.items() if type(v) is int and v >= 0}, thinking
 
 
 class OllamaBackend(CachedChat):
     def __init__(self, cache_dir: Path, model: str = "qwen3:4b-instruct", timeout: float = 120,
-                 *, cpu_only: bool = False):
+                 *, cpu_only: bool = False, think: bool | str | None = None, max_tokens: int = 2048):
         super().__init__("http://localhost:11434/api/chat", model, cache_dir, timeout,
-                         api_style="ollama", cpu_only=cpu_only)
+                         api_style="ollama", cpu_only=cpu_only, think=think, max_tokens=max_tokens)
 
 
 class OpenAICompatibleBackend(CachedChat):

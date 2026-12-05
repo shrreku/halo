@@ -45,7 +45,7 @@ def _positive_seconds(value: str) -> float:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--amendments", type=Path, required=True)
-    parser.add_argument("--method", choices=("compile", "direct", "parser", "gold"), required=True)
+    parser.add_argument("--method", choices=("compile", "direct", "direct-reasoning", "parser", "gold"), required=True)
     parser.add_argument("--backend", choices=("ollama", "openai-compatible"), default="ollama")
     parser.add_argument("--model")
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])
@@ -53,21 +53,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache", type=Path, default=Path("runs/.eval-cache"))
     parser.add_argument("--call-timeout", type=_positive_seconds, default=120)
     parser.add_argument("--wall-clock-seconds", type=_positive_seconds, default=7200)
+    parser.add_argument("--max-tokens", type=int, default=2048,
+                        help="generation limit per call (Ollama num_predict counts thinking tokens)")
+    parser.add_argument("--think", choices=("true", "false", "low", "medium", "high"),
+                        help="Ollama think switch; omitted leaves the model default and the request unchanged")
     args = parser.parse_args(argv)
     if len(set(args.seeds)) != len(args.seeds):
         parser.error("--seeds must be distinct")
 
     method = None
     model = None
-    if args.method in {"compile", "direct"}:
+    if args.max_tokens <= 0:
+        parser.error("--max-tokens must be positive")
+    think = {"true": True, "false": False}.get(args.think, args.think)
+    if args.method in {"compile", "direct", "direct-reasoning"}:
         if args.backend == "openai-compatible":
             if not args.model:
                 parser.error("--model is required for the OpenAI-compatible backend")
+            if think is not None:
+                parser.error("--think applies to the Ollama backend only")
             backend = OpenAICompatibleBackend(args.cache, args.model, args.call_timeout)
+            backend.max_tokens = args.max_tokens
         else:
-            backend = OllamaBackend(args.cache, args.model or "qwen3:4b-instruct", args.call_timeout)
+            backend = OllamaBackend(args.cache, args.model or "qwen3:4b-instruct", args.call_timeout,
+                                    think=think, max_tokens=args.max_tokens)
         model = backend.model
-        method = CompileMethod(backend) if args.method == "compile" else DirectMethod(backend)
+        method = (CompileMethod(backend) if args.method == "compile"
+                  else DirectMethod(backend, reasoning=args.method == "direct-reasoning"))
     elif args.method == "parser":
         method = parser_method
 
@@ -142,6 +154,8 @@ def main(argv: list[str] | None = None) -> int:
         "input_sha256": digest,
         "commit": commit,
         "call_timeout_seconds": args.call_timeout,
+        "max_tokens": args.max_tokens,
+        "think": think,
         "wall_clock_cap_seconds": args.wall_clock_seconds,
         "wall_seconds": time.monotonic() - started,
     }

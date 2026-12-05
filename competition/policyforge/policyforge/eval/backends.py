@@ -226,7 +226,8 @@ class OpenAICompatibleBackend(CachedChat):
                          api_style="openai", key=key)
 
 
-LOCAL_MAX_NEW_TOKENS = 512
+# Longest c2-v6 target is 771 Qwen tokens; at 512, ~13% of dev targets were cut and scored as missing programs.
+LOCAL_MAX_NEW_TOKENS = 1024
 LOCAL_BATCH_SIZE = 8
 
 
@@ -252,14 +253,27 @@ def _local_model_path(model: str) -> Path:
     return path
 
 
+def _is_ministral_composite(model: Path) -> bool:
+    config = json.loads((model / "config.json").read_text())
+    return config.get("model_type") == "mistral3" and config.get("text_config", {}).get("model_type") == "ministral3"
+
+
 class _LocalChat:
     replies_at_token_limit = 0
+    ministral_composite = False
 
     def _render(self, prompt: str) -> str:
+        template_options = {}
+        if self.ministral_composite:
+            # The native template uses today's date in its default system prompt.
+            # Fix the clock so base and adapter prompts match across reruns.
+            template_options["chat_template"] = self.tokenizer.chat_template.replace(
+                'strftime_now("%Y-%m-%d")', '"2026-12-05"',
+            )
         # Qwen3 supports this switch. Templates without a thinking mode ignore it.
         return self.tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt}], tokenize=False,
-            add_generation_prompt=True, enable_thinking=False,
+            add_generation_prompt=True, enable_thinking=False, **template_options,
         )
 
     def _encode(self, prompt: str) -> list[int]:
@@ -295,6 +309,13 @@ class TransformersBackend(_LocalChat):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
+        self.ministral_composite = _is_ministral_composite(model)
+        model_class = AutoModelForCausalLM
+        if self.ministral_composite:
+            from transformers import AutoModelForImageTextToText
+
+            model_class = AutoModelForImageTextToText
+
         self.torch = torch
         self.tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True, token=False)
         self.tokenizer.padding_side = "left"
@@ -306,7 +327,7 @@ class TransformersBackend(_LocalChat):
         dtype = torch.bfloat16 if self.device == "cuda" and torch.cuda.is_bf16_supported() else (
             torch.float16 if self.device == "cuda" else torch.float32
         )
-        weights = AutoModelForCausalLM.from_pretrained(
+        weights = model_class.from_pretrained(
             model, torch_dtype=dtype, local_files_only=True, token=False,
         )
         if adapter is not None:
@@ -339,6 +360,10 @@ class VLLMBackend(_LocalChat):
     engine = "vllm"
 
     def __init__(self, model: Path, adapter: Path | None):
+        self.ministral_composite = _is_ministral_composite(model)
+        if self.ministral_composite and adapter is not None:
+            raise ValueError("Ministral composite LoRA adapters require --engine transformers")
+
         from vllm import LLM, SamplingParams
 
         options = {}

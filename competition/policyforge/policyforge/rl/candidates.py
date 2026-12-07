@@ -26,11 +26,10 @@ from typing import Protocol
 from policyforge.eval.compile import compiler_prompt, extract_program
 from policyforge.world.generator import VERSION as GENERATOR_VERSION
 from policyforge.world.generator import Scenario, generate_scenarios
-from policyforge.world.types import PolicyVersion
+from policyforge.world.types import TRAINABLE_SPLITS, Amendment, PolicyVersion
 
 FORMAT_VERSION = "e4-groups-v1"
 VERSIONS = ("old", "new")
-TRAINABLE_SPLITS = ("train", "dev")
 
 
 class CandidateSampler(Protocol):
@@ -53,9 +52,10 @@ def content_hash(prompt: str, completions: list[str]) -> str:
     return hashlib.sha256(payload.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
-def check_trainable(scenario: Scenario) -> None:
-    if scenario.family.split not in TRAINABLE_SPLITS:
-        raise ValueError(f"{scenario.id}: {scenario.family.split} amendments cannot form training groups")
+def check_trainable(scenario: Scenario | Amendment) -> None:
+    split = scenario.split if isinstance(scenario, Amendment) else scenario.family.split
+    if split not in TRAINABLE_SPLITS:
+        raise ValueError(f"{scenario.id}: {split} amendments cannot form training groups")
 
 
 def version_view(scenario: Scenario, version: str) -> PolicyVersion:

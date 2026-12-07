@@ -33,7 +33,7 @@ from policyforge.eval.compile import compiler_prompt, extract_program
 from policyforge.rules.sandbox import run_rule
 from policyforge.world.generator import Scenario
 from policyforge.world.tree import Case, RuleTree
-from policyforge.world.types import PolicyVersion
+from policyforge.world.types import Amendment, PolicyVersion, check_training_split
 
 PROMPT_VERSION = "prose-aug-v2"
 BUILDER = "policyforge.train.prose_aug"
@@ -125,7 +125,12 @@ def draw_style(rng: Random) -> Style:
 # ---------------------------------------------------------------------------------------------------------------
 # Prompts and parsing.
 
+def _check_rewritable(scenario: Scenario | Amendment) -> None:
+    check_training_split(scenario.split if isinstance(scenario, Amendment) else scenario.family.split)
+
+
 def rewrite_prompt(scenario: Scenario, old: PolicyVersion, new: PolicyVersion, style: Style) -> str:
+    _check_rewritable(scenario)
     family = scenario.family
     same_meaning = scenario.edit_kind == "rewrite"
     numeric = isinstance(old.outputs[0], int)
@@ -355,7 +360,11 @@ class Job:
 
 def plan_jobs(scenarios: Iterable[Scenario], seed: int, control_every: int = 4) -> list[Job]:
     rng = Random(f"{PROMPT_VERSION}/{seed}")
-    return [Job(scenario, draw_style(rng), index % control_every == 0) for index, scenario in enumerate(scenarios)]
+    jobs = []
+    for index, scenario in enumerate(scenarios):
+        _check_rewritable(scenario)
+        jobs.append(Job(scenario, draw_style(rng), index % control_every == 0))
+    return jobs
 
 
 def run_batched(jobs: list[Job], generate: Generate, rewriter: str, compiler: str,
@@ -364,6 +373,7 @@ def run_batched(jobs: list[Job], generate: Generate, rewriter: str, compiler: st
     records, contexts = [], []
     for job in jobs:
         scenario = job.scenario
+        _check_rewritable(scenario)
         amendment = scenario.amendment()
         records.append(Attempt(scenario.id, scenario.family.split, scenario.family.name, scenario.family.shape,
                                scenario.edit_kind, job.style.id, rewriter, compiler))

@@ -12,7 +12,15 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 
 EDIT_KINDS = ("relax", "tighten", "override", "boundary", "exception", "rewrite")
-SPLITS = ("train", "dev", "dev-hard", "screen", "heldout")
+SCREEN_V2_SPLIT = "screen-v2"
+SPLITS = ("train", "dev", "dev-hard", "screen", SCREEN_V2_SPLIT, "heldout")
+TRAINABLE_SPLITS = ("train", "dev")
+
+
+def check_training_split(split: str) -> None:
+    """Fail before rendering, sampling, or writing training/rewrite material."""
+    if split not in TRAINABLE_SPLITS:
+        raise ValueError(f"{split}: amendments cannot be used for training or rewriting")
 
 
 @dataclass

@@ -35,6 +35,7 @@ from .b6 import assess_reply, asset_dir, load_slices
 from .backends import LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, _offline_environment, load_local_backend
 from .comparison import wilson_ci
 from .compile import compiler_prompt, extract_program
+from .screen_v2 import SCREEN_V2_ROOT, load_screen_v2
 
 AMENDMENTS_PER_SEED = 120
 AMENDMENT_BLOCK_SIZE = 24
@@ -138,6 +139,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="optional frozen rewritten-dev slice (adjudicated format), scored as b1_rewritten_dev")
     parser.add_argument("--rewritten-dev-only", action="store_true",
                         help="score only the frozen rewritten-dev slice")
+    screen_flags = parser.add_mutually_exclusive_group()
+    screen_flags.add_argument("--screen-v2", action="store_true", help="also score the sealed dev-only b1_screen_v2 slice")
+    screen_flags.add_argument("--screen-v2-only", action="store_true", help="score only the sealed b1_screen_v2 slice")
     parser.add_argument("--expect-template-sha", help="template_sha256 from the base metrics.json")
     parser.add_argument("--skip-b6", action="store_true",
                         help="score B1 only; B6 is greedy and seed-independent, so one seed per candidate suffices")
@@ -150,6 +154,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--rewritten-dev is dev only")
     if args.rewritten_dev_only and (not args.rewritten_dev or args.adjudicated):
         parser.error("--rewritten-dev-only requires --rewritten-dev and excludes --adjudicated")
+    if (args.screen_v2 or args.screen_v2_only) and args.split != "dev":
+        parser.error("--screen-v2 is dev only")
+    if args.screen_v2_only and (args.adjudicated or args.rewritten_dev):
+        parser.error("--screen-v2-only excludes --adjudicated and --rewritten-dev")
+    if args.screen_v2 and args.rewritten_dev_only:
+        parser.error("--screen-v2 excludes --rewritten-dev-only")
     if args.expect_template_sha and not re.fullmatch(r"[0-9a-fA-F]{64}", args.expect_template_sha):
         parser.error("--expect-template-sha must be a SHA-256 hex digest")
     if args.split == "final" and not args.allow_heldout:
@@ -157,16 +167,19 @@ def main(argv: list[str] | None = None) -> int:
     if any((args.out / name).exists() for name in ("predictions.jsonl", "metrics.json")):
         parser.error("--out already contains evaluation artifacts")
 
+    only_slice = args.rewritten_dev_only or args.screen_v2_only
     started = time.monotonic()
     _offline_environment()
     try:
         slices, manifest, prepared = {}, None, []
-        if not args.rewritten_dev_only:
+        if not only_slice:
             b6_split = "dev" if args.split == "dev-hard" else args.split
             slices, manifest = load_slices(args.assets or asset_dir(Path("data"), b6_split), b6_split)
             prepared = list(_fresh_items(args.split, args.seed, args.allow_heldout, args.amendments))
         adjudicated = list(_adjudicated_items(args.adjudicated)) if args.adjudicated else []
         rewritten_dev = list(_adjudicated_items(args.rewritten_dev)) if args.rewritten_dev else []
+        screen_v2, screen_sha = (load_screen_v2(SCREEN_V2_ROOT)
+                                 if args.screen_v2 or args.screen_v2_only else ([], None))
         backend = load_local_backend(args.model, args.adapter, args.engine,
                                      expect_template_sha=args.expect_template_sha and args.expect_template_sha.lower())
         adapter = args.adapter.resolve() if args.adapter else None
@@ -180,7 +193,8 @@ def main(argv: list[str] | None = None) -> int:
 
     args.out.mkdir(parents=True, exist_ok=True)
     b1, b6, capped = {}, {}, {}
-    policy_slices = {"b1": prepared, "b1_adjudicated": adjudicated, "b1_rewritten_dev": rewritten_dev}
+    policy_slices = {"b1": prepared, "b1_adjudicated": adjudicated, "b1_rewritten_dev": rewritten_dev,
+                     "b1_screen_v2": screen_v2}
     with (args.out / "predictions.jsonl").open("x", encoding="utf-8", buffering=1) as output:
         for name, items in policy_slices.items():
             if items:
@@ -205,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
             capped[name] = backend.replies_at_token_limit - before
             print(f"{name}: {count} items, {capped[name]} capped replies", flush=True)
 
+    if screen_v2:
+        b1["b1_screen_v2"]["fixture_sha256"] = screen_sha
     metrics = {
         "status": "complete",
         "seed": args.seed,
@@ -224,15 +240,17 @@ def main(argv: list[str] | None = None) -> int:
         "b6_manifest": manifest,
         **b1.pop("b1", {}),
         **b1,
-        "b6": None if args.skip_b6 or args.rewritten_dev_only else b6,
+        "b6": None if args.skip_b6 or only_slice else b6,
         "wall_seconds": time.monotonic() - started,
     }
     with (args.out / "metrics.json").open("x", encoding="utf-8") as output:
         json.dump(metrics, output, indent=2, allow_nan=False)
         output.write("\n")
     regression = " ".join(f"{name}={result['correct']}/{result['count']}" for name, result in b6.items()) or "b6=skipped"
-    score = metrics["b1_rewritten_dev"]["b1"] if args.rewritten_dev_only else metrics["b1"]
-    metric = "b1_rewritten_dev" if args.rewritten_dev_only else "b1"
+    metric = "b1"
+    if only_slice:
+        metric = "b1_screen_v2" if args.screen_v2_only else "b1_rewritten_dev"
+    score = metrics[metric]["b1"] if only_slice else metrics["b1"]
     print(f"seed={args.seed} split={args.split} {metric}={score} {regression}")
     return 0
 

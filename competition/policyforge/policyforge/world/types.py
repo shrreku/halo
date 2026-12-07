@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 
 EDIT_KINDS = ("relax", "tighten", "override", "boundary", "exception", "rewrite")
-SPLITS = ("train", "dev", "screen", "heldout")
+SPLITS = ("train", "dev", "dev-hard", "screen", "heldout")
 
 
 @dataclass

@@ -55,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wall-clock-seconds", type=_positive_seconds, default=7200)
     parser.add_argument("--max-tokens", type=int, default=2048,
                         help="generation limit per call (Ollama num_predict counts thinking tokens)")
+    parser.add_argument("--context-tokens", type=int, help="override the Ollama context window")
     parser.add_argument("--think", choices=("true", "false", "low", "medium", "high"),
                         help="Ollama think switch; omitted leaves the model default and the request unchanged")
     args = parser.parse_args(argv)
@@ -65,6 +66,11 @@ def main(argv: list[str] | None = None) -> int:
     model = None
     if args.max_tokens <= 0:
         parser.error("--max-tokens must be positive")
+    if args.context_tokens is not None and (
+        args.backend != "ollama" or args.method not in {"compile", "direct", "direct-reasoning"}
+        or args.context_tokens <= 0
+    ):
+        parser.error("--context-tokens requires a positive Ollama context size")
     think = {"true": True, "false": False}.get(args.think, args.think)
     if args.method in {"compile", "direct", "direct-reasoning"}:
         if args.backend == "openai-compatible":
@@ -76,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
             backend.max_tokens = args.max_tokens
         else:
             backend = OllamaBackend(args.cache, args.model or "qwen3:4b-instruct", args.call_timeout,
-                                    think=think, max_tokens=args.max_tokens)
+                                    think=think, max_tokens=args.max_tokens, context_tokens=args.context_tokens)
         model = backend.model
         method = (CompileMethod(backend) if args.method == "compile"
                   else DirectMethod(backend, reasoning=args.method == "direct-reasoning"))
@@ -156,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         "call_timeout_seconds": args.call_timeout,
         "max_tokens": args.max_tokens,
         "think": think,
+        "context_tokens": args.context_tokens,
         "wall_clock_cap_seconds": args.wall_clock_seconds,
         "wall_seconds": time.monotonic() - started,
     }

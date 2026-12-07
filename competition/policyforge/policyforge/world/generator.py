@@ -178,7 +178,8 @@ class Scenario:
     def lexicon_for(self, version_index: int) -> int:
         return (self.lexicon + (self.edit_kind == "rewrite" and version_index == 1)) % LEXICON_VARIANTS
 
-    def _pairs(self, *, count_coverage: Callable[[int], None] | None = None) -> list[CasePair]:
+    def _pairs(self, *, count_coverage: Callable[[int], None] | None = None,
+               pair_count: int = PAIRS_PER_AMENDMENT) -> list[CasePair]:
         if self.edit_kind == "rewrite":
             return []
 
@@ -220,15 +221,15 @@ class Scenario:
             else:
                 pairs.append(CasePair(other, case, "coverage"))
 
-        spare_pairs = PAIRS_PER_AMENDMENT - len(pairs)
+        spare_pairs = pair_count - len(pairs)
         if spare_pairs > 0:
             used_controls = {frozenset(pair.unchanged.items()) for pair in pairs}
             comparisons = (CasePair(self._nearest(control, changed), control)
                            for control in stable if frozenset(control.items()) not in used_controls)
             pairs.extend(nsmallest(spare_pairs, comparisons,
                                    key=lambda p: self._distance(p.changed, p.unchanged)))
-        if len(pairs) != PAIRS_PER_AMENDMENT:
-            raise ValueError(f"{self.id} needs {len(pairs)} pairs, expected {PAIRS_PER_AMENDMENT}")
+        if len(pairs) != pair_count:
+            raise ValueError(f"{self.id} needs {len(pairs)} pairs, expected {pair_count}")
         return pairs
 
     def _edit_pairs(self, changed: list[Case], stable: list[Case]) -> list[CasePair]:
@@ -342,6 +343,13 @@ class Scenario:
 def generate_scenarios(split: str, n: int, seed: int, *, allow_heldout: bool = False,
                        style: str = "natural") -> Iterator[Scenario]:
     """Shuffle family/edit sweeps. Held-out draws from a separately shuffled parameter grid."""
+    if split == "dev-hard":
+        from .hard import generate_hard
+
+        if n < 0 or style != "natural":
+            raise ValueError("dev-hard requires a nonnegative count and natural prose")
+        yield from generate_hard(n, seed)
+        return
     if split not in GENERATOR_SPLITS:
         raise ValueError(f"unknown generator split: {split}")
     if split == "heldout" and not allow_heldout:

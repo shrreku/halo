@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from operator import eq, ge, gt, le, lt
+from textwrap import indent
+from typing import Protocol
 
 Output = str | int
 Literal = str | int | bool | tuple[str, ...]
@@ -64,7 +66,13 @@ class Fee:
         return f"min({self.cap}, max({self.floor}, {subtotal})) + ({amount} if {test.source()} else 0)"
 
 
-Decision = Output | Fee
+class Formula(Protocol):
+    def evaluate(self, case: Case) -> int: ...
+
+    def source(self) -> str: ...
+
+
+Decision = Output | Fee | Formula
 
 
 @dataclass(frozen=True)
@@ -87,15 +95,19 @@ class RuleTree:
         """Evaluate the decision table in priority order using public facts."""
         index = self.branch_index(case)
         decision = self.branches[index].output if index < len(self.branches) else self.fallback
-        return decision.evaluate(case) if isinstance(decision, Fee) else decision
+        return decision if isinstance(decision, (str, int)) else decision.evaluate(case)
 
     def source(self) -> str:
-        lines = ["def decide(case):"]
-        def expression(output: Decision) -> str:
-            return output.source() if isinstance(output, Fee) else repr(output)
+        def body(output: Decision) -> str:
+            if isinstance(output, (str, int)):
+                return f"return {output!r}\n"
+            if isinstance(output, Fee):
+                return f"return {output.source()}\n"
+            return output.source()
 
+        lines = ["def decide(case):\n"]
         for branch in self.branches:
             condition = " and ".join(test.source() for test in branch.tests)
-            lines.extend((f"    if {condition}:", f"        return {expression(branch.output)}"))
-        lines.append(f"    return {expression(self.fallback)}")
-        return "\n".join(lines) + "\n"
+            lines.extend((f"    if {condition}:\n", indent(body(branch.output), "        ")))
+        lines.append(indent(body(self.fallback), "    "))
+        return "".join(lines)

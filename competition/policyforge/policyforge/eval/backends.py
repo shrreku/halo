@@ -76,7 +76,7 @@ class CachedChat:
 
     def __init__(self, url: str, model: str, cache_dir: Path, timeout: float,
                  *, api_style: str, key: str | None = None, cpu_only: bool = False,
-                 think: bool | str | None = None, max_tokens: int = 2048):
+                 think: bool | str | None = None, max_tokens: int = 2048, context_tokens: int | None = None):
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("chat timeout must be finite and positive")
         self.url = url
@@ -88,6 +88,7 @@ class CachedChat:
         # Ollama's think switch (bool or low/medium/high); None leaves the model default and the request unchanged.
         self.think = think
         self.max_tokens = max_tokens
+        self.context_tokens = context_tokens
         endpoint = hashlib.sha256(f"{api_style}:{url}:{cpu_only}".encode()).hexdigest()
         self.cache_dir = Path(cache_dir) / endpoint
         self.opener = build_opener(ProxyHandler({}), _NoRedirect(), _HTTPHandler(), _HTTPSHandler())
@@ -172,6 +173,8 @@ class CachedChat:
         options = {"temperature": 0, "seed": seed}
         if self.api_style == "ollama":
             body["options"] = {**options, "num_predict": self.max_tokens}
+            if self.context_tokens is not None:
+                body["options"]["num_ctx"] = self.context_tokens
             if self.cpu_only:
                 body["options"]["num_gpu"] = 0
             if self.think is not None:
@@ -230,9 +233,10 @@ class CachedChat:
 
 class OllamaBackend(CachedChat):
     def __init__(self, cache_dir: Path, model: str = "qwen3:4b-instruct", timeout: float = 120,
-                 *, cpu_only: bool = False, think: bool | str | None = None, max_tokens: int = 2048):
+                 *, cpu_only: bool = False, think: bool | str | None = None, max_tokens: int = 2048, context_tokens: int | None = None):
         super().__init__("http://localhost:11434/api/chat", model, cache_dir, timeout,
-                         api_style="ollama", cpu_only=cpu_only, think=think, max_tokens=max_tokens)
+                         api_style="ollama", cpu_only=cpu_only, think=think, max_tokens=max_tokens,
+                         context_tokens=context_tokens)
 
 
 class OpenAICompatibleBackend(CachedChat):

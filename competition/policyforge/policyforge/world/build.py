@@ -23,7 +23,7 @@ def _output_path(split: str, path: Path) -> Path:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", required=True, choices=GENERATOR_SPLITS)
+    parser.add_argument("--split", required=True, choices=(*GENERATOR_SPLITS, "dev-hard"))
     parser.add_argument("--n", required=True, type=int)
     parser.add_argument("--seed", required=True, type=int)
     parser.add_argument("--out", required=True, type=Path)

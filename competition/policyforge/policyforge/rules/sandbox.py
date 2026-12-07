@@ -44,9 +44,9 @@ def validate(source: str) -> ast.Module:
         tree = ast.parse(source)
     except SyntaxError as error:
         raise RuleError(f"syntax error: {error.msg} (line {error.lineno})") from None
-    defined = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
-    if "decide" not in defined:
+    if not any(isinstance(node, ast.FunctionDef) and node.name == "decide" for node in tree.body):
         raise RuleError("rule must define decide(case)")
+    defined = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
     for node in ast.walk(tree):
         if not isinstance(node, ALLOWED_NODES):
             raise RuleError(f"{type(node).__name__} is not allowed")

@@ -8,7 +8,7 @@ candidates, each with its own --out. A seed changes the C2 sample only. For a tu
 run's template_sha256 to --expect-template-sha. Compare saved outputs with
 policyforge.eval.comparison.
 
-Development uses data/dev/b6. Final uses data/heldout/b6 and requires
+Development and dev-hard use data/dev/b6. Final uses data/heldout/b6 and requires
 --split final --allow-heldout, which enables C2's heldout generator. Keep
 final predictions with the heldout material. Predictions include raw replies
 and B1 case results. A run is complete when metrics.json has been written.
@@ -27,6 +27,7 @@ from pathlib import Path
 from random import Random
 
 from policyforge.world.generator import VERSION, generate_scenarios
+from policyforge.world.hard import VERSION as HARD_VERSION
 from policyforge.world.types import Amendment
 
 from .b1 import prepare_amendment, score_prepared, summarize
@@ -42,7 +43,7 @@ VERSIONS = ("old", "new")
 
 
 def _fresh_items(split: str, seed: int, allow_heldout: bool, count: int):
-    world_split = "heldout" if split == "final" else "dev"
+    world_split = "heldout" if split == "final" else split
     for scenario in generate_scenarios(world_split, count, seed,
                                        allow_heldout=allow_heldout):
         stability_cases = []
@@ -126,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--adapter", type=Path, help="staged LoRA directory")
     parser.add_argument("--seed", type=int, required=True, help="fresh C2 item seed")
     parser.add_argument("--out", type=Path, required=True, help="directory for evaluation artifacts")
-    parser.add_argument("--split", choices=("dev", "final"), default="dev")
+    parser.add_argument("--split", choices=("dev", "dev-hard", "final"), default="dev")
     parser.add_argument("--allow-heldout", action="store_true", help="explicitly enable final-split generation")
     parser.add_argument("--assets", type=Path, help="staged B6 directory for this split")
     parser.add_argument("--engine", choices=("transformers", "vllm"), default="transformers")
@@ -161,7 +162,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         slices, manifest, prepared = {}, None, []
         if not args.rewritten_dev_only:
-            slices, manifest = load_slices(args.assets or asset_dir(Path("data"), args.split), args.split)
+            b6_split = "dev" if args.split == "dev-hard" else args.split
+            slices, manifest = load_slices(args.assets or asset_dir(Path("data"), b6_split), b6_split)
             prepared = list(_fresh_items(args.split, args.seed, args.allow_heldout, args.amendments))
         adjudicated = list(_adjudicated_items(args.adjudicated)) if args.adjudicated else []
         rewritten_dev = list(_adjudicated_items(args.rewritten_dev)) if args.rewritten_dev else []
@@ -218,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
                        "replies_at_token_limit": backend.replies_at_token_limit},
         "replies_at_token_limit_by_slice": capped,
         "commit": _commit(),
-        "generator_version": VERSION,
+        "generator_version": HARD_VERSION if args.split == "dev-hard" else VERSION,
         "b6_manifest": manifest,
         **b1.pop("b1", {}),
         **b1,

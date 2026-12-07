@@ -31,7 +31,7 @@ from policyforge.world.hard import VERSION as HARD_VERSION
 from policyforge.world.types import Amendment
 
 from .b1 import prepare_amendment, score_prepared, summarize
-from .b6 import assess_reply, asset_dir, load_slices
+from .b6 import DEFAULT_COUNTS, assess_reply, asset_dir, load_slices
 from .backends import LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, _offline_environment, load_local_backend
 from .comparison import wilson_ci
 from .compile import compiler_prompt, extract_program
@@ -139,12 +139,17 @@ def main(argv: list[str] | None = None) -> int:
                         help="optional frozen rewritten-dev slice (adjudicated format), scored as b1_rewritten_dev")
     parser.add_argument("--rewritten-dev-only", action="store_true",
                         help="score only the frozen rewritten-dev slice")
+    parser.add_argument("--screen-only", action="store_true",
+                        help="score only --adjudicated (no fresh dev items, no B6); for early-stop gates")
     screen_flags = parser.add_mutually_exclusive_group()
     screen_flags.add_argument("--screen-v2", action="store_true", help="also score the sealed dev-only b1_screen_v2 slice")
     screen_flags.add_argument("--screen-v2-only", action="store_true", help="score only the sealed b1_screen_v2 slice")
     parser.add_argument("--expect-template-sha", help="template_sha256 from the base metrics.json")
     parser.add_argument("--skip-b6", action="store_true",
                         help="score B1 only; B6 is greedy and seed-independent, so one seed per candidate suffices")
+    parser.add_argument("--b6-only", action="store_true", help="score only the frozen B6 slices")
+    parser.add_argument("--b6-slice", choices=DEFAULT_COUNTS, help="score only this slice in B6-only mode")
+    parser.add_argument("--b6-offset", type=int, default=0, help="resume the selected B6 slice at a complete batch")
     args = parser.parse_args(argv)
     if args.amendments <= 0 or args.amendments % AMENDMENT_BLOCK_SIZE:
         parser.error("--amendments must be a positive multiple of 24")
@@ -154,12 +159,20 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--rewritten-dev is dev only")
     if args.rewritten_dev_only and (not args.rewritten_dev or args.adjudicated):
         parser.error("--rewritten-dev-only requires --rewritten-dev and excludes --adjudicated")
+    if args.screen_only and (not args.adjudicated or args.rewritten_dev or args.split != "dev"):
+        parser.error("--screen-only requires dev --adjudicated and excludes --rewritten-dev")
     if (args.screen_v2 or args.screen_v2_only) and args.split != "dev":
         parser.error("--screen-v2 is dev only")
     if args.screen_v2_only and (args.adjudicated or args.rewritten_dev):
         parser.error("--screen-v2-only excludes --adjudicated and --rewritten-dev")
     if args.screen_v2 and args.rewritten_dev_only:
         parser.error("--screen-v2 excludes --rewritten-dev-only")
+    if args.b6_only and (args.skip_b6 or args.adjudicated or args.rewritten_dev or args.screen_v2 or args.screen_v2_only):
+        parser.error("--b6-only excludes B1 slice flags and --skip-b6")
+    if args.b6_slice and not args.b6_only:
+        parser.error("--b6-slice requires --b6-only")
+    if args.b6_offset and (not args.b6_slice or args.b6_offset < 0 or args.b6_offset % LOCAL_BATCH_SIZE):
+        parser.error("--b6-offset requires a complete batch in the selected slice")
     if args.expect_template_sha and not re.fullmatch(r"[0-9a-fA-F]{64}", args.expect_template_sha):
         parser.error("--expect-template-sha must be a SHA-256 hex digest")
     if args.split == "final" and not args.allow_heldout:
@@ -167,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
     if any((args.out / name).exists() for name in ("predictions.jsonl", "metrics.json")):
         parser.error("--out already contains evaluation artifacts")
 
-    only_slice = args.rewritten_dev_only or args.screen_v2_only
+    only_slice = args.rewritten_dev_only or args.screen_v2_only or args.screen_only
     started = time.monotonic()
     _offline_environment()
     try:
@@ -175,7 +188,13 @@ def main(argv: list[str] | None = None) -> int:
         if not only_slice:
             b6_split = "dev" if args.split == "dev-hard" else args.split
             slices, manifest = load_slices(args.assets or asset_dir(Path("data"), b6_split), b6_split)
-            prepared = list(_fresh_items(args.split, args.seed, args.allow_heldout, args.amendments))
+            if args.b6_slice:
+                items = slices[args.b6_slice]
+                if args.b6_offset >= len(items):
+                    parser.error("--b6-offset is past the end of the selected slice")
+                slices = {args.b6_slice: items[args.b6_offset:]}
+            if not args.b6_only:
+                prepared = list(_fresh_items(args.split, args.seed, args.allow_heldout, args.amendments))
         adjudicated = list(_adjudicated_items(args.adjudicated)) if args.adjudicated else []
         rewritten_dev = list(_adjudicated_items(args.rewritten_dev)) if args.rewritten_dev else []
         screen_v2, screen_sha = (load_screen_v2(SCREEN_V2_ROOT)
@@ -243,15 +262,21 @@ def main(argv: list[str] | None = None) -> int:
         "b6": None if args.skip_b6 or only_slice else b6,
         "wall_seconds": time.monotonic() - started,
     }
+    if args.b6_slice:
+        metrics.update(b6_slice=args.b6_slice, b6_offset=args.b6_offset)
     with (args.out / "metrics.json").open("x", encoding="utf-8") as output:
         json.dump(metrics, output, indent=2, allow_nan=False)
         output.write("\n")
     regression = " ".join(f"{name}={result['correct']}/{result['count']}" for name, result in b6.items()) or "b6=skipped"
     metric = "b1"
     if only_slice:
-        metric = "b1_screen_v2" if args.screen_v2_only else "b1_rewritten_dev"
-    score = metrics[metric]["b1"] if only_slice else metrics["b1"]
-    print(f"seed={args.seed} split={args.split} {metric}={score} {regression}")
+        metric = ("b1_screen_v2" if args.screen_v2_only else
+                  "b1_adjudicated" if args.screen_only else "b1_rewritten_dev")
+    if args.b6_only:
+        print(f"seed={args.seed} split={args.split} {regression}")
+    else:
+        score = metrics[metric]["b1"] if only_slice else metrics["b1"]
+        print(f"seed={args.seed} split={args.split} {metric}={score} {regression}")
     return 0
 
 

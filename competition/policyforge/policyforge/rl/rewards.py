@@ -115,25 +115,26 @@ def _flatten(pairs: list[tuple[Case, Case, str]], rng: Random, roles: tuple[str,
     return [dict(case) for case, _ in rows], [stratum for _, stratum in rows]
 
 
-def edit_targeted_cases(scenario: Scenario, version: str, n: int, rng: Random, *, max_fill_draws: int = 20000
-                        ) -> CaseDraw:
-    _check_n(n)
+def edit_pairs(scenario: Scenario, want: int, rng: Random, counter: list[int], *, max_fill_draws: int = 20000
+               ) -> tuple[list[tuple[Case, Case, str]], int]:
+    """`want` (changed, unchanged, stratum) pairs: every C2 edit witness, then C2 coverage pairs, then domain fill.
+
+    Uses the old and amended reference rules only; returns the pairs and the domain cases examined."""
     if scenario.edit_kind == "rewrite":
         raise ValueError(f"{scenario.id}: a rewrite has no changed cases for the edit-targeted arm")
-    start, counter = time.process_time(), [0]
     old, new = _CountingTree(scenario.old, counter), _CountingTree(scenario.new, counter)
     domain = list(scenario.family.cases())
     draws = len(domain)  # C2 pair search enumerates the whole domain
+
     def count_coverage(evaluations: int) -> None:
         counter[0] += evaluations
 
     c2_pairs = replace(scenario, old=old, new=new)._pairs(count_coverage=count_coverage)
     witnesses = [p for p in c2_pairs if p.stratum in EDIT_WITNESS_STRATA]
     rest = [p for p in c2_pairs if p.stratum not in EDIT_WITNESS_STRATA]
-    want = n // 2
     if len(witnesses) > want:
-        raise ValueError(f"{scenario.id}: n_cases={n} cannot hold the {len(witnesses)} mandatory edit witness pairs; "
-                         f"use n_cases >= {2 * len(witnesses)}")
+        raise ValueError(f"{scenario.id}: n_cases={2 * want} cannot hold the {len(witnesses)} mandatory edit witness "
+                         f"pairs; use n_cases >= {2 * len(witnesses)}")
     chosen = list(witnesses)
     chosen += rng.sample(rest, min(want - len(chosen), len(rest)))
     pairs = [(p.changed, p.unchanged, p.stratum) for p in chosen]
@@ -147,7 +148,14 @@ def edit_targeted_cases(scenario: Scenario, version: str, n: int, rng: Random, *
         (changed_pool if old.decide(case) != new.decide(case) else unchanged_pool).append(case)
         if changed_pool and unchanged_pool:
             pairs.append((changed_pool.pop(), unchanged_pool.pop(), "fill"))
+    return pairs, draws
 
+
+def edit_targeted_cases(scenario: Scenario, version: str, n: int, rng: Random, *, max_fill_draws: int = 20000
+                        ) -> CaseDraw:
+    _check_n(n)
+    start, counter = time.process_time(), [0]
+    pairs, draws = edit_pairs(scenario, n // 2, rng, counter, max_fill_draws=max_fill_draws)
     cases, strata = _flatten(pairs, rng)
     truth = _label(_tree(scenario, version), cases, counter)
     return CaseDraw("edit_targeted", cases, truth, strata, SearchCost(draws, counter[0], time.process_time() - start))

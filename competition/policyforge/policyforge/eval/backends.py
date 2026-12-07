@@ -18,6 +18,7 @@ from urllib.request import (HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Prox
                             Request, build_opener)
 
 from ._deadline import deadline
+from .chat_template import eval_template
 
 
 class BackendError(RuntimeError):
@@ -287,10 +288,9 @@ class _LocalChat:
         template_options = {}
         if self.ministral_composite:
             # The native template uses today's date in its default system prompt.
-            # Fix the clock so base and adapter prompts match across reruns.
-            template_options["chat_template"] = self.tokenizer.chat_template.replace(
-                'strftime_now("%Y-%m-%d")', '"2026-12-05"',
-            )
+            # Fix the clock so base, adapter and training prompts match across reruns.
+            # Full SFT checkpoints already carry the verified pinned template.
+            template_options["chat_template"] = eval_template(self.tokenizer.chat_template)
         # Qwen3 supports this switch. Templates without a thinking mode ignore it.
         return self.tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt}], tokenize=False,

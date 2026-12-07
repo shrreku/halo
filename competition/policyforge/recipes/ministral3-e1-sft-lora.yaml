@@ -2,6 +2,10 @@
 model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
 model_revision: fb3313d27dd71163eb24636a1845883489b542f2
 assistant_message_template: "[/INST]"
+# The shipped template puts today's date in its default system prompt. Train on the date eval pins
+# (policyforge/eval/chat_template.py); the file is the shipped template with that one call replaced.
+chat_template: competition/policyforge/recipes/ministral3-chat-template-pinned.jinja
+force_chat_template: true
 use_liger_kernel: false
 packing: false
 use_peft: true

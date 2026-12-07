@@ -136,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="fresh amendments per seed (default: %(default)s, a multiple of 24)")
     parser.add_argument("--adjudicated", type=Path, help="optional dev-only JSONL of adjudicated amendments")
     parser.add_argument("--expect-template-sha", help="template_sha256 from the base metrics.json")
+    parser.add_argument("--skip-b6", action="store_true",
+                        help="score B1 only; B6 is greedy and seed-independent, so one seed per candidate suffices")
     args = parser.parse_args(argv)
     if args.amendments <= 0 or args.amendments % AMENDMENT_BLOCK_SIZE:
         parser.error("--amendments must be a positive multiple of 24")
@@ -167,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
             b1["b1_adjudicated"] = _score_amendments(
                 backend, adjudicated, args.seed, "b1_adjudicated", output,
             )
-        for name, items in slices.items():
+        for name, items in ({} if args.skip_b6 else slices).items():
             replies = _replies(backend, [item["prompt"] for item in items])
             correct = parse_failures = 0
             for item, reply in zip(items, replies, strict=True):
@@ -197,13 +199,13 @@ def main(argv: list[str] | None = None) -> int:
         "generator_version": VERSION,
         "b6_manifest": manifest,
         **b1,
-        "b6": b6,
+        "b6": None if args.skip_b6 else b6,
         "wall_seconds": time.monotonic() - started,
     }
     with (args.out / "metrics.json").open("x", encoding="utf-8") as output:
         json.dump(metrics, output, indent=2, allow_nan=False)
         output.write("\n")
-    regression = " ".join(f"{name}={result['correct']}/{result['count']}" for name, result in b6.items())
+    regression = " ".join(f"{name}={result['correct']}/{result['count']}" for name, result in b6.items()) or "b6=skipped"
     print(f"seed={args.seed} split={args.split} b1={metrics['b1']} {regression}")
     return 0
 

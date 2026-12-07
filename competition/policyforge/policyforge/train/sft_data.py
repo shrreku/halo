@@ -22,9 +22,7 @@ from policyforge.world.families import Family
 from policyforge.world.generator import VERSION, generate_scenarios
 from policyforge.world.natural import Context, RENDERERS, NaturalRenderer
 from policyforge.world.tree import Case, RuleTree
-from policyforge.world.types import PolicyVersion
-
-SPLITS = ("train", "dev")
+from policyforge.world.types import SCREEN_V2_SPLIT, TRAINABLE_SPLITS, PolicyVersion, check_training_split
 TOKENIZER = "Qwen/Qwen3-4B-Instruct-2507"
 TOKENIZER_REVISION = "cdbee75f17c01a7cc42f958dc650907174af0554"
 
@@ -103,15 +101,16 @@ def _write(path: Path, data: bytes) -> None:
 
 def build_dataset(split: str, n: int, seed: int, out: Path) -> dict:
     """Write verified JSONL and a sibling .manifest.json; return the manifest."""
-    if split not in SPLITS:
-        raise ValueError("SFT supports train and dev only; heldout is forbidden")
+    check_training_split(split)
     if n < 1:
         raise ValueError("n must be a positive amendment count")
-    heldout = Path(__file__).resolve().parents[2] / "data" / "heldout"
+    repo = Path(__file__).resolve().parents[2]
+    reserved = (repo / "data" / "heldout", repo / "fixtures" / SCREEN_V2_SPLIT)
     manifest_path = out.with_suffix(".manifest.json")
     for path in (out, manifest_path):
-        if path.absolute().is_relative_to(heldout) or path.resolve().is_relative_to(heldout.resolve()):
-            raise ValueError("data/heldout/ is reserved")
+        for directory in reserved:
+            if path.absolute().is_relative_to(directory) or path.resolve().is_relative_to(directory.resolve()):
+                raise ValueError(f"{directory.relative_to(repo)}/ is reserved")
     if out.resolve() == manifest_path.resolve():
         raise ValueError("dataset and manifest paths must be distinct")
 
@@ -183,7 +182,7 @@ def build_dataset(split: str, n: int, seed: int, out: Path) -> dict:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", choices=SPLITS, required=True)
+    parser.add_argument("--split", choices=TRAINABLE_SPLITS, required=True)
     parser.add_argument("--n", type=int, required=True, help="number of amendments to generate")
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)

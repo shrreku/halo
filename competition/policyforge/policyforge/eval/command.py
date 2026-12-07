@@ -52,15 +52,13 @@ def _fresh_items(split: str, seed: int, allow_heldout: bool, count: int):
         yield prepare_amendment(scenario.amendment(), stability_cases)
 
 
-def _replies(backend, prompts: list[str]) -> list[str]:
-    replies = []
+def _replies(backend, prompts: list[str]):
     for start in range(0, len(prompts), LOCAL_BATCH_SIZE):
         batch = prompts[start:start + LOCAL_BATCH_SIZE]
         generated = backend.generate(batch)
         if len(generated) != len(batch) or any(not isinstance(reply, str) for reply in generated):
             raise ValueError("local backend returned an invalid batch")
-        replies.extend(generated)
-    return replies
+        yield from generated
 
 
 def _adjudicated_items(path: Path):
@@ -135,6 +133,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--amendments", type=int, default=AMENDMENTS_PER_SEED,
                         help="fresh amendments per seed (default: %(default)s, a multiple of 24)")
     parser.add_argument("--adjudicated", type=Path, help="optional dev-only JSONL of adjudicated amendments")
+    parser.add_argument("--rewritten-dev", type=Path,
+                        help="optional frozen rewritten-dev slice (adjudicated format), scored as b1_rewritten_dev")
+    parser.add_argument("--rewritten-dev-only", action="store_true",
+                        help="score only the frozen rewritten-dev slice")
     parser.add_argument("--expect-template-sha", help="template_sha256 from the base metrics.json")
     parser.add_argument("--skip-b6", action="store_true",
                         help="score B1 only; B6 is greedy and seed-independent, so one seed per candidate suffices")
@@ -143,6 +145,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--amendments must be a positive multiple of 24")
     if args.adjudicated and args.split != "dev":
         parser.error("--adjudicated is dev only")
+    if args.rewritten_dev and args.split != "dev":
+        parser.error("--rewritten-dev is dev only")
+    if args.rewritten_dev_only and (not args.rewritten_dev or args.adjudicated):
+        parser.error("--rewritten-dev-only requires --rewritten-dev and excludes --adjudicated")
     if args.expect_template_sha and not re.fullmatch(r"[0-9a-fA-F]{64}", args.expect_template_sha):
         parser.error("--expect-template-sha must be a SHA-256 hex digest")
     if args.split == "final" and not args.allow_heldout:
@@ -153,23 +159,35 @@ def main(argv: list[str] | None = None) -> int:
     started = time.monotonic()
     _offline_environment()
     try:
-        slices, manifest = load_slices(args.assets or asset_dir(Path("data"), args.split), args.split)
-        prepared = list(_fresh_items(args.split, args.seed, args.allow_heldout, args.amendments))
+        slices, manifest, prepared = {}, None, []
+        if not args.rewritten_dev_only:
+            slices, manifest = load_slices(args.assets or asset_dir(Path("data"), args.split), args.split)
+            prepared = list(_fresh_items(args.split, args.seed, args.allow_heldout, args.amendments))
         adjudicated = list(_adjudicated_items(args.adjudicated)) if args.adjudicated else []
+        rewritten_dev = list(_adjudicated_items(args.rewritten_dev)) if args.rewritten_dev else []
         backend = load_local_backend(args.model, args.adapter, args.engine,
                                      expect_template_sha=args.expect_template_sha and args.expect_template_sha.lower())
+        adapter = args.adapter.resolve() if args.adapter else None
+        adapter_sha = None
+        if adapter is not None:
+            with (adapter / "adapter_model.safetensors").open("rb") as weights:
+                adapter_sha = hashlib.file_digest(weights, "sha256").hexdigest()
+            print(f"loaded adapter {adapter} sha256={adapter_sha}", flush=True)
     except (OSError, ValueError, ImportError, KeyError) as error:
         parser.error(str(error))
 
     args.out.mkdir(parents=True, exist_ok=True)
-    b6 = {}
-    with (args.out / "predictions.jsonl").open("x", encoding="utf-8") as output:
-        b1 = _score_amendments(backend, prepared, args.seed, "b1", output)
-        if adjudicated:
-            b1["b1_adjudicated"] = _score_amendments(
-                backend, adjudicated, args.seed, "b1_adjudicated", output,
-            )
+    b1, b6, capped = {}, {}, {}
+    policy_slices = {"b1": prepared, "b1_adjudicated": adjudicated, "b1_rewritten_dev": rewritten_dev}
+    with (args.out / "predictions.jsonl").open("x", encoding="utf-8", buffering=1) as output:
+        for name, items in policy_slices.items():
+            if items:
+                before = backend.replies_at_token_limit
+                b1[name] = _score_amendments(backend, items, args.seed, name, output)
+                capped[name] = backend.replies_at_token_limit - before
+                print(f"{name}: {len(items)} amendments, {capped[name]} capped replies", flush=True)
         for name, items in ({} if args.skip_b6 else slices).items():
+            before = backend.replies_at_token_limit
             replies = _replies(backend, [item["prompt"] for item in items])
             correct = parse_failures = 0
             for item, reply in zip(items, replies, strict=True):
@@ -182,6 +200,8 @@ def main(argv: list[str] | None = None) -> int:
             count = len(items)
             b6[name] = {"count": count, "correct": correct, "accuracy": correct / count,
                         "parse_failures": parse_failures, "wilson_ci95": wilson_ci(correct, count)}
+            capped[name] = backend.replies_at_token_limit - before
+            print(f"{name}: {count} items, {capped[name]} capped replies", flush=True)
 
     metrics = {
         "status": "complete",
@@ -190,23 +210,28 @@ def main(argv: list[str] | None = None) -> int:
         "split": args.split,
         "model": args.model,
         "resolved_model_path": getattr(backend, "model_path", None),
-        "adapter": str(args.adapter.resolve()) if args.adapter else None,
+        "adapter": str(adapter) if adapter else None,
+        "adapter_sha256": adapter_sha,
         **backend.template_fingerprint,
         "generation": {"engine": backend.engine, "do_sample": False, "max_new_tokens": LOCAL_MAX_NEW_TOKENS,
                        "batch_size": LOCAL_BATCH_SIZE, "enable_thinking": False,
                        "replies_at_token_limit": backend.replies_at_token_limit},
+        "replies_at_token_limit_by_slice": capped,
         "commit": _commit(),
         "generator_version": VERSION,
         "b6_manifest": manifest,
+        **b1.pop("b1", {}),
         **b1,
-        "b6": None if args.skip_b6 else b6,
+        "b6": None if args.skip_b6 or args.rewritten_dev_only else b6,
         "wall_seconds": time.monotonic() - started,
     }
     with (args.out / "metrics.json").open("x", encoding="utf-8") as output:
         json.dump(metrics, output, indent=2, allow_nan=False)
         output.write("\n")
     regression = " ".join(f"{name}={result['correct']}/{result['count']}" for name, result in b6.items()) or "b6=skipped"
-    print(f"seed={args.seed} split={args.split} b1={metrics['b1']} {regression}")
+    score = metrics["b1_rewritten_dev"]["b1"] if args.rewritten_dev_only else metrics["b1"]
+    metric = "b1_rewritten_dev" if args.rewritten_dev_only else "b1"
+    print(f"seed={args.seed} split={args.split} {metric}={score} {regression}")
     return 0
 
 

@@ -64,3 +64,39 @@ def paired_family_bootstrap(base_metrics: Path, tuned_metrics: Path, *,
     return {"family_count": len(differences), "difference": mean(differences),
             "ci95": [draws[int(q * (samples - 1))] for q in (0.025, 0.975)],
             "samples": samples, "seed": seed}
+
+
+def sign_test_p(wins: int, losses: int) -> float:
+    """Exact two-sided binomial sign test on untied items."""
+    from math import comb
+
+    n = wins + losses
+    if n == 0:
+        return 1.0
+    tail = sum(comb(n, i) for i in range(min(wins, losses) + 1)) / 2**n
+    return min(1.0, 2 * tail)
+
+
+def paired_amendments(base_predictions: Path, tuned_predictions: Path, benchmark: str) -> dict:
+    """Per-amendment pair-pass share, tuned versus base, on one B1 slice of two predictions.jsonl files."""
+    def read(path):
+        rows = {}
+        with path.open(encoding="utf-8") as source:
+            for line in source:
+                row = json.loads(line)
+                if row["benchmark"] != benchmark:
+                    continue
+                if row["id"] in rows:
+                    raise ValueError(f"{path}: duplicate {benchmark} amendment {row['id']}")
+                passed = [pair["passed"] for pair in row["pairs"]] or row["stability"]
+                rows[row["id"]] = (mean(passed), row["cases"])
+        return rows
+
+    base, tuned = read(base_predictions), read(tuned_predictions)
+    if not base or base.keys() != tuned.keys() or any(base[k][1] != tuned[k][1] for k in base):
+        raise ValueError(f"{benchmark} comparison requires identical amendments and cases")
+    items = {key: {"base": base[key][0], "tuned": tuned[key][0]} for key in sorted(base)}
+    wins = sum(v["tuned"] > v["base"] for v in items.values())
+    losses = sum(v["tuned"] < v["base"] for v in items.values())
+    return {"benchmark": benchmark, "amendments": len(items), "wins": wins, "losses": losses,
+            "ties": len(items) - wins - losses, "sign_test_p": sign_test_p(wins, losses), "items": items}

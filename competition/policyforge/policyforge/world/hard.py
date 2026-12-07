@@ -1,10 +1,10 @@
-"""Evaluation-only catalogue, progressive and recurring-window policies for development."""
+"""Catalogue, progressive and recurring-window policies on disjoint train and dev families."""
 
 from collections import defaultdict
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from itertools import cycle, product
 from random import Random
-from typing import Iterator
 
 from .families import FAMILIES, Family
 from .generator import Scenario
@@ -27,6 +27,16 @@ _UNITS = {
     "equipment_service": ("notice_hours", "hours", "days", 24),
     "courier": ("distance_meters", "meters", "kilometers", 1000),
     "archive": ("requested_pages", "pages", "groups of 10 pages", 10),
+}
+_TRAIN_UNITS = {
+    "kg": ("groups of 5 kg", 5),
+    "USD": ("groups of 10 dollars", 10),
+    "hours": ("days", 24),
+    "months": ("years", 12),
+    "GB": ("groups of 10 GB", 10),
+    "days": ("weeks", 7),
+    "cents": ("dollars", 100),
+    "people": ("groups of 10 people", 10),
 }
 _SCHEDULES = ("Recovery", "Special contract", "First band", "Second band", "Standard")
 _OPERATIONS = (
@@ -131,8 +141,13 @@ class HardScenario(Scenario):
         return "\n".join(lines)
 
     def amendment(self) -> Amendment:
+        split = self.family.split
         return Amendment(self.id, self.family.name, self.edit_kind, self.version("old"), self.version("new"),
-                         SPLIT, f"{VERSION}/{SPLIT}/{self.family.name}/fee-catalog", self._pairs(pair_count=PAIRS))
+                         split, f"{VERSION}/{split}/{self.family.name}/fee-catalog", self._pairs())
+
+    def _pairs(self, *, count_coverage: Callable[[int], None] | None = None,
+               pair_count: int = PAIRS) -> list[CasePair]:
+        return super()._pairs(count_coverage=count_coverage, pair_count=pair_count)
 
 
 @dataclass(frozen=True)
@@ -166,10 +181,12 @@ class FormulaScenario(Scenario):
                              list(self.outputs), tree.source())
 
     def amendment(self) -> Amendment:
+        split = self.family.split
         return Amendment(self.id, self.family.name, self.edit_kind, self.version("old"), self.version("new"),
-                         SPLIT, f"{VERSION}/{SPLIT}/{self.family.name}/{self.template}", self._formula_pairs())
+                         split, f"{VERSION}/{split}/{self.family.name}/{self.template}", self._pairs())
 
-    def _formula_pairs(self) -> list[CasePair]:
+    def _pairs(self, *, count_coverage: Callable[[int], None] | None = None,
+               pair_count: int = PAIRS) -> list[CasePair]:
         # Cover the flag/category/processing combinations and both short and
         # multi-cycle requests. Balance the changed and stable pools independently.
         family = self.family
@@ -195,16 +212,16 @@ class FormulaScenario(Scenario):
         changed, stable = (witnesses(pool) for pool in pools[::-1])
         pairs = []
         seen = set()
-        for _ in range(PAIRS * 10):
+        for _ in range(pair_count * 10):
             changed_case, stable_case = next(changed), next(stable)
             key = tuple(changed_case.values()), tuple(stable_case.values())
             if key in seen:
                 continue
             seen.add(key)
             pairs.append(CasePair(changed_case, stable_case, self.template))
-            if len(pairs) == PAIRS:
+            if len(pairs) == pair_count:
                 return pairs
-        raise ValueError(f"{self.id} has fewer than {PAIRS} unique pairs")
+        raise ValueError(f"{self.id} has fewer than {pair_count} unique pairs")
 
 
 def _formula_scenario(rng: Random, family: HardFamily, template: str, variant: int,
@@ -245,24 +262,33 @@ def _formula_scenario(rng: Random, family: HardFamily, template: str, variant: i
                            (), ("number",), 0, template=template)
 
 
-def generate_hard(n: int, seed: int) -> Iterator[Scenario]:
-    rng = Random(f"{VERSION}/{seed}")
+def generate_hard(n: int, seed: int, *, split: str = SPLIT) -> Iterator[Scenario]:
+    if split not in (SPLIT, "train"):
+        raise ValueError("hard policies require dev-hard or train")
+    train = split == "train"
+    source_split = "train" if train else "dev"
+    namespace = "c2d-train" if train else VERSION
+    rng = Random(f"{namespace}/{seed}")
     families = []
     for source in FAMILIES:
-        if source.split != "dev":
+        if source.split != source_split:
             continue
-        metric, unit, policy_unit, scale = _UNITS[source.name]
+        if train:
+            metric, unit = source.metric, source.unit
+            policy_unit, scale = _TRAIN_UNITS[unit]
+        else:
+            metric, unit, policy_unit, scale = _UNITS[source.name]
         families.append(HardFamily(**{
             **vars(source), "metric": metric, "unit": unit, "policy_unit": policy_unit,
             "scale": scale, "description": f"Exact recorded measurement in {unit}.",
-            "split": SPLIT, "shape": "composed",
+            "split": split, "shape": "composed",
         }))
     schedule = list(product(families, TEMPLATES, (0, 1)))
     for index in range(n):
         if index % len(schedule) == 0:
             rng.shuffle(schedule)
         family, template, variant = schedule[index % len(schedule)]
-        scenario_id = f"{VERSION}/{SPLIT}/{seed}/{index}"
+        scenario_id = f"{VERSION}/{split}/{seed}/{index}"
         if template != "fee-catalog":
             yield _formula_scenario(rng, family, template, variant, scenario_id)
             continue

@@ -1,8 +1,10 @@
-# Run with Halo's scripts/training/grpo/offline.py. Point this at the merged E1 export.
-model_name_or_path: /mnt/pf/models/e1-merged
+# Halo's offline GRPO on a fresh LoRA over the pinned E0 base.
+model_name_or_path: /mnt/pf/hf/hub/models--Qwen--Qwen3-4B-Instruct-2507/snapshots/cdbee75f17c01a7cc42f958dc650907174af0554
+model_revision: cdbee75f17c01a7cc42f958dc650907174af0554
 use_peft: true
 lora_r: 64
 lora_alpha: 128
+lora_dropout: 0.0
 lora_target_modules:
 - q_proj
 - k_proj
@@ -16,21 +18,39 @@ lora_target_modules:
 dataset: /mnt/pf/data/e4/ordinary.jsonl
 # Qwen chat-formatted prompts reach 801 tokens in E1 train and 670 on the hand-written screen.
 max_prompt_length: 896
-max_completion_length: 2048
-loss_type: dapo
-initial_min_log_prob: -0.5
+max_completion_length: 1024
+# Weight each completion equally. The only reward is the pair-level execution reward; no length term.
+loss_type: grpo
+advantage_method: quantile_norm
+drop_degenerate_groups: true
+best_completion_emphasis: 0.0
+# k3 KL to the base policy (PEFT: adapters disabled, scored live) keeps the update close to base.
+kl_beta: 0.05
+min_log_prob: -3.0
+use_chunked_grpo_logprobs: true
 remove_unused_columns: false
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
 per_device_train_batch_size: 1
-gradient_accumulation_steps: 16
-learning_rate: 5.0e-06
-num_train_epochs: 1
+# 32 completions = 4 groups of K=8 per optimizer update.
+gradient_accumulation_steps: 32
+learning_rate: 1.0e-05
+lr_scheduler_type: constant
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+bf16: true
+max_steps: 100
 train_sampling_strategy: sequential
-seed: 42
-data_seed: 42
-save_strategy: epoch
+seed: 303
+data_seed: 303
+save_strategy: steps
+save_steps: 50
+save_total_limit: 4
 eval_strategy: "no"
 output_dir: /mnt/pf/runs/e4-offline-grpo/checkpoints
 report_to: none
+logging_steps: 5
+logging_first_step: true
+enable_efficiency_metrics: true

@@ -19,16 +19,17 @@ lora_target_modules:
 dataset: /mnt/pf/data/e1/train.jsonl
 # Halo defaults to the "prompt" conversation column. dev.jsonl is reserved for offline eval.
 max_length: 2048
+packing: true
 train_on_completions_only: true
 remove_unused_columns: false
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
 
-# Effective batch 16 on one GPU. Two passes over ~2–5k rows with conservative LoRA LR.
-per_device_train_batch_size: 2
+# One packed sequence per microbatch. Accumulate 16 packed rows per update.
+per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
-gradient_accumulation_steps: 8
+gradient_accumulation_steps: 16
 num_train_epochs: 2
 learning_rate: 1.0e-04  # organizer reference value for this LoRA row
 lr_scheduler_type: cosine

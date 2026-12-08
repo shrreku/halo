@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 MARKER = "TODO" + "-FINAL"
-MACHINE_PATH = re.compile(rb"(?<![\w/])/(?:mnt[/]pf|Users)(?=/|\b)")
+MACHINE_PATH = re.compile(rb"(?:(?<![\w/])|(?<=file://))/(?:mnt[/]pf|Users|home|root)(?=/|[^\w.-]|$)")
 
 
 def git(repo, *args):
@@ -103,7 +103,9 @@ def main():
         tracked = set(os.fsdecode(git(repo, "ls-files", "-z")).rstrip("\0").split("\0"))
         changed = set(os.fsdecode(git(repo, "diff", "--name-only", "-z", base)).rstrip("\0").split("\0"))
         paths = sorted(path for path in tracked if path in changed or path.startswith("competition/"))
-        errors = check_files([repo / path for path in paths], manifest)
+        # Halo's own Docker examples use conventional container paths. PolicyForge
+        # uses this manifest and its competition tree as the portable submission.
+        errors = check_files([repo / path for path in paths if path.startswith("competition/")], manifest)
         errors.extend(scan_secrets(repo, paths, base))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")

@@ -7,14 +7,16 @@ import shutil
 import sys
 import tempfile
 from collections import Counter
+from datetime import datetime
 from functools import cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from policyforge.data_factory.sources import (  # noqa: E402
-    LICENSES, amendment_texts, json_text, load_firewall, read_jsonl,
+    LICENSES, REPOSITORIES, amendment_texts, json_text, load_firewall, read_jsonl,
 )
 from policyforge.eval.b6 import SOURCES  # noqa: E402
 from policyforge.world.types import Amendment  # noqa: E402
@@ -26,7 +28,7 @@ REALWORLD = "20261208-pf-realworld-2k"
 GLIMMER = "20261208-glimmer-repair-full"
 QWEN = "20261208-qwen-repair-full"
 CORPORA = {
-    "amendments": (f"{REALWORLD}/amendments.jsonl", None, True),
+    "amendments": (f"{REALWORLD}/amendments.jsonl", None, False),
     "glimmer-preferences": (f"{GLIMMER}/train-data/glimmer-r1-smpo.jsonl",
                             f"{GLIMMER}/dpo_smpo_pairs.jsonl", True),
     "qwen-preferences": ("20261208-smpo-data/qwen3-4b-pairs.jsonl", f"{QWEN}/dpo_smpo_pairs.jsonl", True),
@@ -34,12 +36,55 @@ CORPORA = {
     "qwen-sdpo": ("20261208-sdpo-data/qwen3-4b-sdpo-balanced.jsonl",
                   f"{QWEN}/self_distill_rows.jsonl", False),
 }
-FROZEN_TRAINING = {"glimmer-preferences", "qwen-preferences"}
 GENERATORS = {
     "glimmer": "local: meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7",
     "qwen": "local: Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554",
 }
 B6_COLUMNS = {"gsm8k": "question", "mmlu_pro": "question"}
+
+
+WEB_OWNERS = {
+    "nypl.org": "The New York Public Library",
+    "maine.gov": "State of Maine",
+    "phoenix.gov": "City of Phoenix",
+}
+
+
+def release_provenance(provenance):
+    """Check a frozen source label against its origin and describe web-derived text honestly."""
+    result = dict(provenance)
+    kind, license_name = result["source_kind"], result["license"]
+    if license_name not in LICENSES.get(kind, ()):
+        raise ValueError(f"unexpected source license for {kind}")
+    url = urlsplit(result.get("source_url") or "")
+    host = (url.hostname or "").removeprefix("www.")
+    if url.scheme != "https" and kind != "blueprint":
+        raise ValueError(f"expected an HTTPS source for {kind}")
+    if kind == "firecrawl":
+        if host not in WEB_OWNERS or not result["source_id"].startswith("tavily-"):
+            raise ValueError("web policy source requires a reviewed owner and source ID")
+        owner = WEB_OWNERS[host]
+        contains_prose = host == "nypl.org"
+        label = "source wording retained" if contains_prose else "facts-only derivative"
+        note = "Open-weight models generated amendments from published fee, fine, and rule facts."
+        if contains_prose:
+            note += " Some versions retain source prose. Confirm reuse rights before publication."
+        result.update(license=f"source-terms: {owner}, {label}", source_owner=owner,
+                      retrieved_on=datetime.fromisoformat(result["fetched_at"]).date().isoformat(),
+                      source_terms_note=note, requires_rights_review=contains_prose)
+    elif kind in REPOSITORIES:
+        _, revision, _ = result["source_id"].split(":", 2)
+        prefix = f"/{REPOSITORIES[kind]}/{revision}/"
+        if host != "raw.githubusercontent.com" or not url.path.startswith(prefix):
+            raise ValueError(f"source URL does not match the pinned {kind} repository")
+    elif kind == "ecfr":
+        if host != "ecfr.gov" or not url.path.startswith("/api/versioner/"):
+            raise ValueError("US-PD eCFR source must come from the federal eCFR versioner")
+    elif kind == "eurlex" and host != "eur-lex.europa.eu":
+        raise ValueError("EU document reuse label requires an EUR-Lex source")
+    elif kind == "blueprint" and result.get("source_url"):
+        raise ValueError("PolicyForge blueprint should have internal provenance")
+    return result
 
 
 def _strings(value):
@@ -64,8 +109,6 @@ def _source_metadata(path):
 
 
 def _metadata(config, row, source, amendment_provenance, fallback):
-    if config == "amendments":
-        return row["provenance"]
     original = source.get(_key(row))
     if original is None and config != "qwen-preferences":
         raise ValueError(f"missing exact source provenance for {config}")
@@ -112,7 +155,9 @@ def _external_anchors(cache_dir, b6_dir):
     return anchors, receipts
 
 
-def export_rows(path, out, conflicts, *, exact_training, allow_blocked=False, metadata=None):
+def export_rows(path, out, conflicts, *, exact_training, allow_blocked=False, metadata=None, transform=None):
+    if exact_training and transform:
+        raise ValueError("cannot rewrite exact training data")
     rows = rejected = 0
     counts = Counter()
     kept = []
@@ -123,6 +168,11 @@ def export_rows(path, out, conflicts, *, exact_training, allow_blocked=False, me
             rejected += 1
             counts.update(hits)
         else:
+            if transform:
+                transformed = transform(row)
+                if transformed != row:
+                    row = transformed
+                    line = (json_text(row) + "\n").encode()
             kept.append((line, row))
     report = {"input_sha256": digest(path), "input_rows": rows, "overlap_rows": rejected,
               "overlap_by_suite": dict(sorted(counts.items())), "exact_training": exact_training}
@@ -167,7 +217,15 @@ def export(runs, project, out, cache_dir):
     extras["real-statutes-eval"] = [text for row in read_jsonl(statutes)
                                    for text in amendment_texts(Amendment.from_dict(row))]
     firewall = load_firewall(project, project / "data/heldout/policycompiler", extra_anchors=extras)
-    known_amendments = {row["id"]: row["provenance"] for row in read_jsonl(runs / CORPORA["amendments"][0])}
+    source_rows = {row["id"]: row for row in read_jsonl(runs / REALWORLD / "sources.jsonl")}
+    known_amendments = {}
+    for row in read_jsonl(runs / CORPORA["amendments"][0]):
+        provenance = row["provenance"]
+        source = source_rows[provenance["source_id"]]
+        keys = ("source_url", "license", "fetched_at")
+        if source["kind"] != provenance["source_kind"] or any(source[k] != provenance[k] for k in keys):
+            raise ValueError("amendment label does not match frozen source provenance")
+        known_amendments[row["id"]] = release_provenance(provenance)
     hf_r1 = json.loads((runs / "20261208-hf-r1-data/manifest.json").read_text())
     initial_receipts = {
         tag: json.loads((runs / tag / "run.json").read_text())["overlap_anchors"]
@@ -180,9 +238,8 @@ def export(runs, project, out, cache_dir):
 
     def conflicts(row):
         if "old" in row:
-            provenance = row["provenance"]
-            if row["split"] != "train" or provenance["license"] not in LICENSES[provenance["source_kind"]]:
-                raise ValueError("invalid amendment split or source license")
+            if row["split"] != "train":
+                raise ValueError("invalid amendment split")
             texts = amendment_texts(Amendment.from_dict(row))
             texts.extend((row["old"]["reference"], row["new"]["reference"]))
         else:
@@ -202,14 +259,23 @@ def export(runs, project, out, cache_dir):
             if provenance_file:
                 def metadata(row):
                     return _metadata(config, row, source, known_amendments, hf_r1["generated_with"])
+            transform = None
+            if config == "amendments":
+                def transform(row):
+                    return {**row, "provenance": known_amendments[row["id"]]}
             entries[config] = {
                 "source": relative, "provenance_source": provenance_file,
                 **export_rows(runs / relative, staged / f"{config}.jsonl", conflicts,
-                              exact_training=preserve, allow_blocked=True, metadata=metadata),
+                              exact_training=preserve, allow_blocked=True, metadata=metadata, transform=transform),
             }
-            entries[config]["exact_training"] = config in FROZEN_TRAINING
             print(json_text({"config": config, **entries[config]}), flush=True)
-        receipt = {"status": "blocked" if any(e["status"] == "blocked" for e in entries.values()) else "complete",
+        review = [amendment_id for amendment_id, p in known_amendments.items() if p.get("requires_rights_review")]
+        source_rights = {
+            "amendments_by_label": dict(Counter(p["license"] for p in known_amendments.values())),
+            "publication_status": "source_rights_review_required" if review else "source_labels_reviewed",
+            "amendment_ids_requiring_rights_review": sorted(review),
+        }
+        receipt = {"source_rights": source_rights, "status": "blocked" if any(e["status"] == "blocked" for e in entries.values()) else "complete",
                    "method": "normalized exact match, 5-gram containment >= 0.8 or Jaccard >= 0.5",
                    "anchors": firewall.receipt, "external_source_sha256": external_hashes,
                    "historical_factory_anchors": initial_receipts,

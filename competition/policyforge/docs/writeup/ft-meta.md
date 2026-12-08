@@ -34,7 +34,7 @@ Evidence IDs under `runs/` are `20261208-glimmer-base-sv2-statutes-r2`, `2026120
 
 ## Reproduction and materials
 
-The Halo branch's `competition/submission.yaml` pins the evaluation config and identifies the public release artifacts. It stages public weights and pinned B6 inputs, then runs the same offline evaluator for the base and adapter. This also runs a fresh dev-hard sample at each evaluation seed. The offline training release preserves the exact preference file and its checksum. **TODO-FINAL** public adapter and dataset IDs and revisions, public fork branch and receipt paths from the release lead. See the [PF-RealWorld dataset card](dataset-card.md) for source terms and benchmark versions.
+The Halo branch's `competition/submission.yaml` pins the evaluation config and identifies the public release artifacts. It stages public weights and verifies the bundled B6 slices, then runs the same offline evaluator for the base and adapter. This also runs a fresh dev-hard sample at each evaluation seed. The offline training release preserves the exact preference file and its checksum. **TODO-FINAL** public adapter and dataset IDs and revisions, public fork branch and receipt paths from the release lead. See the [PF-RealWorld dataset card](dataset-card.md) for source terms and benchmark versions.
 
 ## Platforms used
 

@@ -149,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     screen_flags.add_argument("--screen-v2-only", action="store_true", help="score only the sealed b1_screen_v2 slice")
     parser.add_argument("--expect-template-sha", help="template_sha256 from the base metrics.json")
     parser.add_argument("--skip-b6", action="store_true",
-                        help="score B1 only; B6 is greedy and seed-independent, so one seed per candidate suffices")
+                        help="score B1 only; load a B6 manifest only when --assets is supplied")
     parser.add_argument("--b6-only", action="store_true", help="score only the frozen B6 slices")
     parser.add_argument("--b6-slice", choices=DEFAULT_COUNTS, help="score only this slice in B6-only mode")
     parser.add_argument("--b6-offset", type=int, default=0, help="resume the selected B6 slice at a complete batch")
@@ -190,7 +190,8 @@ def main(argv: list[str] | None = None) -> int:
         slices, manifest, prepared = {}, None, []
         if not only_slice:
             b6_split = "dev" if args.split == "dev-hard" else args.split
-            slices, manifest = load_slices(args.assets or asset_dir(Path("data"), b6_split), b6_split)
+            if args.assets or not args.skip_b6:
+                slices, manifest = load_slices(args.assets or asset_dir(Path("data"), b6_split), b6_split)
             if args.b6_slice:
                 items = slices[args.b6_slice]
                 if args.b6_offset >= len(items):

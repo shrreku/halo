@@ -1,0 +1,19 @@
+{
+  "track": "ft-meta",
+  "base": {
+    "repo": "meta-models/Muse-Glimmer-30B",
+    "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7"
+  },
+  "adapter": {
+    "repo": "TODO-FINAL publish shreku/muse-glimmer-30b-policyforge-smpo-r1 or its selected successor",
+    "revision": "TODO-FINAL release lead supplies adapter revision",
+    "sha256": "bd1b917235df049d11186ac001b06c94530709da64fbcacf34d4af22d04bae7a"
+  },
+  "training": {
+    "repo": "TODO-FINAL release lead supplies PF-RealWorld Hub dataset ID",
+    "revision": "TODO-FINAL release lead supplies PF-RealWorld Hub revision",
+    "file": "glimmer-preferences.jsonl",
+    "sha256": "90c81138e9adfd5cdfedc5b1871dc27b18e6bd05e91e6d5eb9a2b0e65a8ef46b"
+  },
+  "template_sha256": "069e9917c4a522302464fed0076efc123953fd8e97e9a8372084dcad01d88fb6"
+}

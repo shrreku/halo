@@ -25,7 +25,7 @@ ARMS = PAIR_ARMS
 MIN_DIFFERENT_ADVANTAGE_SHARE = 0.05
 MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 REVISION = "cdbee75f17c01a7cc42f958dc650907174af0554"
-MODEL_PATH = f"/mnt/pf/hf/hub/models--{MODEL.replace('/', '--')}/snapshots/{REVISION}"
+MODEL_PATH = f"models--{MODEL.replace('/', '--')}/snapshots/{REVISION}"
 TEMPLATE_SHA = "c90b29cf7f15cf222f5417cc9e2a06d07d65d415283be99c14930382cfa16ad0"
 SELECTION_VERSION = "e4-base-selection-v1"
 MAX_TOKENS = 1024
@@ -185,9 +185,11 @@ def load_part(selection_path: Path, sample_dir: Path, k: int) -> tuple[list, dic
     receipt = json.loads((sample_dir / "sampling.json").read_text())
     raw = sample_dir / "samples.jsonl"
     expected = {"selection_sha256": sha256(selection_path), "samples_sha256": sha256(raw),
-                "model": MODEL_PATH, "template_sha256": TEMPLATE_SHA, "k": k, "max_tokens": MAX_TOKENS,
+                "template_sha256": TEMPLATE_SHA, "k": k, "max_tokens": MAX_TOKENS,
                 "temperature": TEMPERATURE, "seed": selection["selection_seed"]}
-    if any(receipt.get(key) != value for key, value in expected.items()):
+    model_snapshot = Path(receipt.get("model", "")).parts[-3:]
+    if model_snapshot != Path(MODEL_PATH).parts or any(receipt.get(key) != value
+                                                      for key, value in expected.items()):
         raise ValueError("sampling receipt does not match the pinned base, template, selection or saved responses")
     return replay_samples(selection, read_jsonl(raw), k, scenarios=scenarios), scenarios, receipt
 

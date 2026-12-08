@@ -288,6 +288,10 @@ def _model_family(model: Path) -> str | None:
     return model_type
 
 
+MUSE_GLIMMER_GENERATION_PROMPT = "<|start|>assistant"
+MUSE_GLIMMER_FINAL_CHANNEL = " to=user<|message|>"
+
+
 class _UnverifiedMinistralTemplate(ValueError):
     pass
 
@@ -300,6 +304,7 @@ class _LocalChat:
 
     def _render(self, prompt: str) -> str:
         template_options = {}
+        final_channel = False
         if self.ministral_composite:
             # The native template uses today's date in its default system prompt.
             # Fix the clock so base, adapter and training prompts match across reruns.
@@ -313,11 +318,20 @@ class _LocalChat:
             template_options["chat_template"] = template
         elif self.muse_glimmer:
             template_options["chat_template"] = muse_glimmer_template()
+            final_channel = True
         # Qwen3 supports this switch. Templates without a thinking mode ignore it.
-        return self.tokenizer.apply_chat_template(
+        rendered = self.tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt}], tokenize=False,
             add_generation_prompt=True, enable_thinking=False, **template_options,
         )
+        if final_channel:
+            # Muse Glimmer has no thinking switch: after a bare `<|start|>assistant` it opens a `to=self` reasoning
+            # message and spends the fixed decode cap there. Open the final message to the user instead, spelled as
+            # the template renders every training reply.
+            if not rendered.endswith(MUSE_GLIMMER_GENERATION_PROMPT):
+                raise ValueError("Muse Glimmer prompt must end with the bare assistant header")
+            rendered += MUSE_GLIMMER_FINAL_CHANNEL
+        return rendered
 
     def _encode(self, prompt: str) -> list[int]:
         return self.tokenizer.encode(self._render(prompt), add_special_tokens=False)

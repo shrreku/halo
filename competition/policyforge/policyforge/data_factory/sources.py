@@ -167,17 +167,18 @@ class Firewall:
     """Index the repository overlap audit's normalized exact matches and five-grams."""
 
     def __init__(self, anchors: dict[str, list[str]], blocked_families=()):
-        if any(not anchors.get(split) or any(not words(text) for text in anchors[split])
-               for split in EVAL_SPLITS):
+        if any(not anchors.get(split) for split in EVAL_SPLITS):
             raise ValueError("overlap anchors must cover every evaluation split")
         self.receipt = {split: {"texts": len(anchors[split]),
                                 "sha256": hashlib.sha256(json_text(anchors[split]).encode()).hexdigest()}
-                        for split in EVAL_SPLITS}
+                        for split in anchors}
         self._blocked_families = {words(family.replace("_", " ")) for family in blocked_families}
         self._exact = defaultdict(set)
         self._inverted = defaultdict(list)
         self._sizes = {}
-        for split in EVAL_SPLITS:
+        for split in anchors:
+            if not anchors[split] or any(not words(text) for text in anchors[split]):
+                raise ValueError(f"invalid overlap anchors for {split}")
             for number, text in enumerate(anchors[split]):
                 key = split, number
                 tokens = words(text)
@@ -246,7 +247,7 @@ def amendment_texts(amendment: Amendment) -> list[str]:
 
 
 def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (101, 202, 303),
-                  count: int = 120) -> Firewall:
+                  count: int = 120, *, extra_anchors: dict[str, list[str]] | None = None) -> Firewall:
     """Collect eval anchors locally. No anchor text is used in a provider request."""
     from policyforge.eval.compile import compiler_prompt
     from policyforge.eval.screen_v2 import load_screen_v2
@@ -283,6 +284,10 @@ def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (10
         anchors[split].extend(text for amendment in amendments for text in amendment_texts(amendment))
     dataset = load_stage(benchmark_path)
     anchors["policycompiler"] = [row["policy_text"] for row in dataset["policies"]]
+    if extra_anchors:
+        if anchors.keys() & extra_anchors.keys():
+            raise ValueError("additional anchors cannot replace canonical evaluation anchors")
+        anchors.update(extra_anchors)
     return Firewall(anchors, blocked_families)
 
 

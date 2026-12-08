@@ -31,7 +31,7 @@ opd_exclude_eos: true
 reference_kl_coef: 0.0
 # Student and hinted-teacher logits are projected a chunk at a time, never as whole [tokens, vocab] planes.
 use_chunked_distillation_loss: true
-max_length: 3072
+max_length: 4608
 remove_unused_columns: false
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:

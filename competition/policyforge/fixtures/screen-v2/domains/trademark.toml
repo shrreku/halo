@@ -1,0 +1,112 @@
+source = "https://www.uspto.gov/trademarks/trademark-fee-information"
+
+[[policies]]
+edit_kind = "boundary"
+structures = ["progressive_rounding", "composed_fees", "scoped_exceptions"]
+note = "The included description length changes only for narrative filings; the paper charge never receives the nonprofit credit."
+fields = [
+ {name="classes", type="int", description="Number of filing classes, at least one."},
+ {name="narrative", type="bool", description="Descriptions use free text instead of approved terms."},
+ {name="characters", type="int", description="Length of the longest description in characters, nonnegative."},
+ {name="paper", type="bool", description="Filed on paper."},
+ {name="nonprofit", type="bool", description="Eligibility for the nonprofit rate verified."},
+]
+policy = '''
+Marks registry / Application fee note
+
+Charge $125 per class for the application itself. A nonprofit pays 20 percent less on that line. No discount applies to any other line.
+
+Narrative descriptions: charge $20 per class for using free text. Take the longest description in the application and ignore its first @edit@ characters. Add $7.50 for each started block of 250 characters left over. The block charge is collected once on the whole application, even for multiple classes. Applications using approved terms carry neither narrative charge.
+
+For papers filed at the counter add a single $18 handling charge. Total the lines and return cents.
+'''
+old_clause = "500"
+new_clause = "750"
+strata = ["boundary","boundary","ordinary","scope","exception","coverage","ordinary","boundary"]
+witnesses = [
+ [1,true,501,false,false,15250,14500],
+ [1,true,750,true,false,17050,16300],
+ [2,true,751,false,true,25500,24750],
+ [2,true,999,true,false,32300,31550],
+ [3,true,1000,false,false,45000,44250],
+ [3,true,1001,true,true,40050,39300],
+ [4,true,1250,false,true,50250,49500],
+ [1,true,1251,false,true,15000,14250],
+ [1,true,500,false,false,14500,14500],
+ [1,false,750,true,false,14300,14300],
+ [2,false,751,false,true,20000,20000],
+ [2,false,999,true,false,26800,26800],
+ [3,true,499,false,false,43500,43500],
+ [3,false,1001,true,true,31800,31800],
+ [4,true,0,false,true,48000,48000],
+ [1,false,1251,false,true,10000,10000],
+]
+old_code = "500"
+new_code = "750"
+program = '''
+def decide(case):
+    classes = case["classes"]
+    base = classes * (10000 if case["nonprofit"] else 12500)
+    if case["narrative"]:
+        overflow = max(case["characters"] - @edit@, 0)
+        base = base + classes * 2000 + 750 * ((overflow + 249) // 250)
+    return base + (1800 if case["paper"] else 0)
+'''
+
+[[policies]]
+edit_kind = "override"
+structures = ["ordered_rules", "date_windows", "scoped_exceptions", "precedence_override", "defaults"]
+note = "Grace runs from the on-time correction only after accepting proof of timely upload, and never resurrects a surrendered mark."
+outputs = ["closed","accept","grace_fee","inspect"]
+fields = [
+ {name="deadline", type="int", description="Last ordinary filing day on a day-number clock."},
+ {name="received", type="int", description="Day complete amendment was received."},
+ {name="first_upload", type="int", description="Earliest attempted upload by the holder, on the same clock."},
+ {name="proof", type="bool", description="Office verified that the earliest upload failed because of its portal."},
+ {name="surrendered", type="bool", description="Holder surrendered the mark before this filing."},
+ {name="requires_inspection", type="bool", description="Name or owner differs from the register."},
+]
+policy = '''
+Registration upkeep | Desk instructions
+
+A surrendered mark is closed, regardless of filing dates or upload receipts. For every other mark, use the actual receipt day, @edit@
+
+An effective filing on or before the deadline is on time. Accept it unless the filing names a different mark or owner, in which case send it for inspection. A receipt after the deadline but at most 30 days later is in grace and requires a grace fee regardless of whether inspection would otherwise apply. Close all remaining filings.
+'''
+old_clause = "including filings delayed by portal failure."
+new_clause = "except when there is verified portal-failure proof for an upload on or before the deadline and the completed amendment arrived within five days of that upload, inclusive. In that case date the filing to that upload."
+strata = ["boundary","exception","boundary","scope","priority","ordinary","coverage","ordinary"]
+witnesses = [
+ [10,15,10,true,false,false,"grace_fee","accept"],
+ [10,15,10,true,false,true,"grace_fee","inspect"],
+ [10,11,6,true,false,false,"grace_fee","accept"],
+ [-10,-6,-10,true,false,true,"grace_fee","inspect"],
+ [20,21,18,true,false,false,"grace_fee","accept"],
+ [0,1,0,true,false,true,"grace_fee","inspect"],
+ [105,109,105,true,false,false,"grace_fee","accept"],
+ [20,22,17,true,false,true,"grace_fee","inspect"],
+ [10,16,10,true,false,false,"grace_fee","grace_fee"],
+ [10,15,11,true,false,true,"grace_fee","grace_fee"],
+ [10,11,6,false,false,false,"grace_fee","grace_fee"],
+ [-10,-6,-10,true,true,true,"closed","closed"],
+ [20,20,18,true,false,false,"accept","accept"],
+ [0,31,0,true,false,true,"closed","closed"],
+ [105,109,105,false,false,false,"grace_fee","grace_fee"],
+ [20,20,17,true,false,true,"inspect","inspect"],
+]
+old_code = "received"
+new_code = 'upload if case["proof"] and upload <= deadline and 0 <= received - upload <= 5 else received'
+program = '''
+def decide(case):
+    if case["surrendered"]:
+        return "closed"
+    deadline = case["deadline"]
+    received = case["received"]
+    upload = case["first_upload"]
+    effective = @edit@
+    if effective <= deadline:
+        return "inspect" if case["requires_inspection"] else "accept"
+    if effective <= deadline + 30:
+        return "grace_fee"
+    return "closed"
+'''

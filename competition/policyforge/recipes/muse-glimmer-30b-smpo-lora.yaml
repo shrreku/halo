@@ -1,0 +1,54 @@
+# SMPO (scripts/training/preference/smpo.py) on Muse Glimmer 30B with a language-model LoRA, sized for 1x H200
+# (141 GB). SMPO is reference-free, so only the 60 GB bf16 policy loads; Halo's single-GPU LoRA SFT on this model
+# peaked at 89.8 GiB at batch 2 x 4096 tokens, and one chosen|rejected pair at 2048 tokens each is the same load.
+model_name_or_path: meta-models/Muse-Glimmer-30B
+model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+use_liger_kernel: false               # the family's Liger spec fuses only the loss until a GPU row checks the rest
+# The hub template stamps the render date into its default system block; Halo's copy renders alike on any day.
+chat_template: competition/policyforge/recipes/muse-glimmer-chat-template-pinned.jinja
+force_chat_template: true
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+# The language model's seven projections only (a name list also hits the vision tower and attention gates).
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(original_attention\.)?(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# Bucket-relative on HF Jobs (pass --dataset data/rpo/muse-glimmer-30b-pairs.jsonl); a hub ID in the public rerun.
+# Rows: prompt, chosen (C1-verified program), rejected (failing program), conversational.
+dataset: data/rpo/muse-glimmer-30b-pairs.jsonl
+beta: 1.0
+target_margin: 0.4
+initial_margin: 0.2
+loss_type: smooth_lower_bound
+# SFT term on the chosen reply only: no cross-entropy toward the buggy rejected rules.
+chosen_sft_ratio: 1.0
+max_length: 2048
+max_prompt_length: 1024
+remove_unused_columns: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 1
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+save_strategy: epoch
+save_only_model: true
+eval_strategy: "no"
+# HF Jobs and Modal override this with runs/<run-id>/checkpoints.
+output_dir: checkpoints/muse-glimmer-30b-smpo-lora
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

@@ -1,0 +1,117 @@
+source = "https://cdn.kingcounty.gov/en/dept/dnrp/waste-services/garbage-recycling-compost/solid-waste-facilities/disposal-fees"
+
+[[policies]]
+edit_kind = "boundary"
+structures = ["progressive_rounding", "composed_fees", "scoped_exceptions"]
+note = "A clean-yard allowance increases for residents. Rate the excess by marginal bands, round subtotal, apply minimum, then add tarp fee."
+fields = [
+  {name="pounds", type="int", unit="lb", description="Net load weight, including any free allowance, at least one pound."},
+  {name="clean_yard", type="bool", description="Load is entirely separated clean yard debris."},
+  {name="resident", type="bool", description="Driver shows district residency."},
+  {name="uncovered", type="bool", description="Inspector noted an unsecured load."},
+]
+policy = '''
+Scale desk | Net weight ticket
+
+Households in the district bringing a clean load of yard debris have @edit@ pounds deducted from the weight shown on the ticket, down to zero. Nobody else gets a deduction.
+
+Charge the first 200 billable pounds at 7.5 cents each and any further billable pounds at 11.5 cents each. Round the combined weight charge up to a whole cent. If there is billable weight, collect at least $3 on that charge. A load entirely within the allowance has no weight charge or minimum.
+
+Unsecured loads also incur a $4 safety fee, even when there is no weight charge. Report the total in cents.
+'''
+old_clause = "100"
+new_clause = "150"
+strata = ["boundary","boundary","exception","scope","ordinary","priority","coverage","ordinary"]
+witnesses = [
+  [101,true,true,false,300,0],
+  [150,true,true,true,775,400],
+  [151,true,true,true,783,700],
+  [181,true,true,false,608,300],
+  [300,true,true,false,1500,1125],
+  [301,true,true,true,1912,1533],
+  [350,true,true,false,2075,1500],
+  [351,true,true,true,2487,1912],
+  [100,true,true,false,0,0],
+  [150,false,true,true,1525,1525],
+  [151,true,false,true,1533,1533],
+  [181,true,false,false,1358,1358],
+  [300,false,false,false,2650,2650],
+  [301,true,false,true,3062,3062],
+  [350,false,true,false,3225,3225],
+  [351,false,true,true,3637,3637],
+]
+old_code = "100"
+new_code = "150"
+program = '''
+def decide(case):
+    pounds = case["pounds"]
+    if case["resident"] and case["clean_yard"]:
+        pounds = max(0, pounds - @edit@)
+    subtotal = 0
+    if pounds:
+        half_cents = 15 * min(200, pounds) + 23 * max(0, pounds - 200)
+        subtotal = max(300, (half_cents + 1) // 2)
+    return subtotal + (400 if case["uncovered"] else 0)
+'''
+
+[[policies]]
+edit_kind = "override"
+structures = ["ordered_rules", "scoped_exceptions", "precedence_override", "defaults"]
+note = "Approved exception for marked batteries moves ahead of inspection, with its own wet-load condition."
+outputs = ["turn_away","escort","inspection","recycle","general"]
+fields = [
+  {name="battery", type="bool", description="Load includes a battery pack."},
+  {name="tagged", type="bool", description="Pack bears a station-issued collection authorization."},
+  {name="wet", type="bool", description="Inspector records liquid in the load."},
+  {name="commercial", type="bool", description="Truck is making a commercial delivery."},
+  {name="sorted", type="bool", description="All nonbattery contents are clean and separated recyclables."},
+  {name="pounds", type="int", unit="lb", description="Whole net pounds of all materials, positive."},
+]
+policy = '''
+Gate cards | Assign one lane before the scale
+
+Work down this list as printed. Stop with the first applicable instruction.
+
+1. Turn away a commercial delivery over 800 pounds or a delivery containing an unauthorized battery. A battery is authorized only if tagged.
+2. @edit@
+3. Send any wet load, and any sorted commercial load of at least 400 pounds, for inspection.
+4. Station staff escort remaining authorized batteries.
+5. Send sorted loads to recycling. Use the general lane for all other loads.
+'''
+old_clause = "Continue to the next instruction."
+new_clause = "Station staff escort authorized batteries past the inspection lane if the load is dry or if it is a household load weighing less than 400 pounds."
+strata = ["boundary","priority","ordinary","exception","scope","coverage","boundary","exception"]
+witnesses = [
+  [true,true,true,false,true,399,"inspection","escort"],
+  [true,true,true,false,false,1,"inspection","escort"],
+  [true,true,false,true,true,400,"inspection","escort"],
+  [true,true,false,true,true,800,"inspection","escort"],
+  [true,true,true,false,true,99,"inspection","escort"],
+  [true,true,false,true,true,501,"inspection","escort"],
+  [true,true,true,false,false,398,"inspection","escort"],
+  [true,true,false,true,true,410,"inspection","escort"],
+  [true,true,true,false,true,400,"inspection","inspection"],
+  [true,false,true,false,false,1,"turn_away","turn_away"],
+  [true,true,false,true,true,399,"escort","escort"],
+  [true,true,false,true,true,801,"turn_away","turn_away"],
+  [false,false,true,false,true,99,"inspection","inspection"],
+  [false,false,false,true,false,501,"general","general"],
+  [true,true,true,true,false,398,"inspection","inspection"],
+  [false,true,false,false,true,410,"recycle","recycle"],
+]
+old_code = "False"
+new_code = 'case["battery"] and (not case["wet"] or (not case["commercial"] and case["pounds"] < 400))'
+program = '''
+def decide(case):
+    if (case["commercial"] and case["pounds"] > 800) or (case["battery"] and not case["tagged"]):
+        return "turn_away"
+    if @edit@:
+        return "escort"
+    if case["wet"] or (case["commercial"] and case["sorted"] and case["pounds"] >= 400):
+        return "inspection"
+    if case["battery"]:
+        return "escort"
+    if case["sorted"]:
+        return "recycle"
+    return "general"
+'''

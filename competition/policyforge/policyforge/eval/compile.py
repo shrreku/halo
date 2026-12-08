@@ -8,13 +8,30 @@ from .backends import ChatBackend
 
 FENCE = re.compile(r"^[ \t]*```([\w+-]*)[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*$",
                    re.MULTILINE | re.DOTALL)
+PROMPT_MODES = ("zero_shot", "one_shot")
+WORKED_EXAMPLE = """\
+Worked example (synthetic xylophone tuning jig)
+Fields: vibration_ticks (int), calibration_slug (bool). Outputs: leave_bar, retune_bar.
+The retuning threshold changed from 17 to 11 ticks, inclusive. Calibration slugs remain exempt.
+Clauses: Leave calibration slugs alone first. Otherwise retune at 11 ticks or more. Leave all other bars alone.
+```python
+def decide(case):
+    if case["calibration_slug"]:
+        return "leave_bar"
+    return "retune_bar" if case["vibration_ticks"] >= 11 else "leave_bar"
+```
+
+"""
 
 
-def compiler_prompt(view: dict) -> str:
+def compiler_prompt(view: dict, prompt_mode: str = "zero_shot") -> str:
+    if prompt_mode not in PROMPT_MODES:
+        raise ValueError(f"unknown compiler prompt mode: {prompt_mode}")
     instruction = ("Return a finite number in the unit stated in the policy. "
                    if view["outputs"] == ["number"] else "Return only a declared output. ")
     return (
-        "Compile the following policy into a restricted Python rule. Briefly list the clauses, "
+        (WORKED_EXAMPLE if prompt_mode == "one_shot" else "")
+        + "Compile the following policy into a restricted Python rule. Briefly list the clauses, "
         "including exceptions and precedence, then emit exactly one ```python code block defining "
         "decide(case). case is a dict with the declared fields. "
         + instruction

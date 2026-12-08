@@ -13,7 +13,7 @@ lora_r: 64
 lora_alpha: 128
 lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
 
-dataset: /mnt/pf/data/e1/train.jsonl
+dataset: data/e1/train.jsonl
 # Halo defaults to the "prompt" conversation column. dev.jsonl is reserved for offline eval.
 # Native Ministral rendering reaches 2120 tokens on c2-v6 train.
 max_length: 2176
@@ -40,8 +40,8 @@ data_seed: 42
 
 save_strategy: epoch
 eval_strategy: "no"
-# The Modal launcher overrides this with /mnt/pf/runs/<run-id>/checkpoints.
-output_dir: /mnt/pf/runs/ministral3-e1-sft/checkpoints
+# The launcher overrides the output directory for each run.
+output_dir: runs/ministral3-e1-sft/checkpoints
 logging_steps: 10
 logging_first_step: true
 report_to: none

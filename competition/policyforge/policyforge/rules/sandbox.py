@@ -11,15 +11,21 @@ from pathlib import Path
 
 ALLOWED_NODES = (
     ast.Module, ast.FunctionDef, ast.arguments, ast.arg, ast.Return, ast.If, ast.IfExp, ast.For, ast.Break,
-    ast.Continue, ast.Pass, ast.Assign, ast.AugAssign, ast.Expr, ast.Compare, ast.BoolOp, ast.BinOp, ast.UnaryOp,
-    ast.Name, ast.Load, ast.Store, ast.Constant, ast.Subscript, ast.Slice, ast.Call, ast.Attribute, ast.List,
-    ast.Tuple, ast.Dict, ast.Set, ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.comprehension, ast.keyword,
+    ast.Continue, ast.Pass, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Expr, ast.Compare, ast.BoolOp,
+    ast.BinOp, ast.UnaryOp, ast.Name, ast.Load, ast.Store, ast.Constant, ast.Subscript, ast.Slice, ast.Call, ast.Attribute, ast.List,
+    ast.Tuple, ast.Dict, ast.Set, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.comprehension,
+    ast.keyword, ast.Lambda, ast.JoinedStr, ast.FormattedValue, ast.Starred,
     ast.And, ast.Or, ast.Not, ast.USub, ast.UAdd, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
-    ast.Pow, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn, ast.Is, ast.IsNot,
+    ast.Pow, ast.BitOr, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn, ast.Is, ast.IsNot,
 )
 SAFE_BUILTINS = ("abs", "all", "any", "bool", "dict", "float", "int", "len", "list", "max", "min", "range",
                  "round", "set", "sorted", "str", "sum", "tuple", "enumerate", "zip", "isinstance")
-SAFE_METHODS = ("get", "lower", "upper", "strip", "startswith", "endswith", "keys", "values", "items", "count")
+SAFE_METHODS = (
+    "get", "lower", "upper", "strip", "startswith", "endswith", "keys", "values", "items", "count",
+    "append", "extend", "add", "discard", "remove", "pop", "clear", "copy", "sort", "reverse",
+    "update", "setdefault", "replace", "split", "rsplit", "join", "lstrip", "rstrip", "title",
+    "isdigit", "isalpha", "isalnum", "index", "find",
+)
 MAX_SOURCE_CHARS = 8000
 RUNNER = Path(__file__).with_name("_runner.py")
 
@@ -50,16 +56,24 @@ def validate(source: str) -> ast.Module:
     for node in ast.walk(tree):
         if not isinstance(node, ALLOWED_NODES):
             raise RuleError(f"{type(node).__name__} is not allowed")
-        if isinstance(node, ast.Name) and node.id.startswith("__"):
-            raise RuleError("dunder names are not allowed")
+        if ((isinstance(node, ast.Name) and node.id.startswith("_"))
+                or (isinstance(node, ast.arg) and node.arg.startswith("_"))
+                or (isinstance(node, ast.FunctionDef) and node.name.startswith("_"))):
+            raise RuleError("private and dunder names are not allowed")
         if isinstance(node, ast.Attribute):
             if node.attr.startswith("_") or node.attr not in SAFE_METHODS:
                 raise RuleError(f"attribute .{node.attr} is not allowed (dunder or unsafe)")
-        if isinstance(node, ast.FunctionDef) and (node.decorator_list or node.args.vararg or node.args.kwarg):
-            raise RuleError("decorators and *args are not allowed")
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            if node.func.id not in SAFE_BUILTINS and node.func.id not in defined:
-                raise RuleError(f"call to {node.func.id} is not allowed")
+        if isinstance(node, ast.FunctionDef) and node.decorator_list:
+            raise RuleError("decorators are not allowed")
+        if isinstance(node, ast.arguments) and (node.vararg or node.kwarg):
+            raise RuleError("variadic parameters (*args and **kwargs) are not allowed")
+        if isinstance(node, ast.Call):
+            if any(isinstance(arg, ast.Starred) for arg in node.args) or any(
+                    keyword.arg is None for keyword in node.keywords):
+                raise RuleError("argument unpacking is not allowed in calls")
+            if isinstance(node.func, ast.Name) and node.func.id not in SAFE_BUILTINS:
+                if node.func.id not in defined or node.func.id in {"eval", "exec"}:
+                    raise RuleError(f"call to {node.func.id} is not allowed")
         if isinstance(node, ast.Constant) and isinstance(node.value, (bytes, complex)):
             raise RuleError("bytes and complex constants are not allowed")
     return tree

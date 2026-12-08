@@ -206,14 +206,17 @@ def score_prepared(
 
     for i, pair in enumerate(amendment.pairs):
         changed, unchanged = 2 * i, 2 * i + 1
+        changed_success = old["matches"][changed] and new["matches"][changed]
+        changed_error = any(v["case_errors"][changed] is not None for v in (old, new))
+        unchanged_error = any(v["case_errors"][unchanged] is not None for v in (old, new))
         row["pairs"].append({
             "stratum": pair.stratum,
             "passed": all(old["matches"][changed:unchanged + 1] + new["matches"][changed:unchanged + 1]),
-            "changed_success": old["matches"][changed] and new["matches"][changed],
+            "changed_success": changed_success,
             "changed_new_success": new["matches"][changed],
             "old_answer_error": same_output(new["decisions"][changed], old["truth"][changed]),
-            "missed_reopenings": not _reopens(old, new, changed),
-            "unnecessary_reopenings": _reopens(old, new, unchanged),
+            "missed_reopenings": changed_error or not (changed_success and _reopens(old, new, changed)),
+            "unnecessary_reopenings": unchanged_error or _reopens(old, new, unchanged),
         })
     return row
 
@@ -247,6 +250,9 @@ def summarize(rows: Sequence[dict]) -> dict:
         for family, pairs in sorted(pairs_by_family.items())
     }
     pairs = [pair for group in pairs_by_family.values() for pair in group]
+    pair_count = len(pairs)
+    missed = sum(p["missed_reopenings"] for p in pairs)
+    unnecessary = sum(p["unnecessary_reopenings"] for p in pairs)
     decisions = [(pred, truth) for v in paired_versions for pred, truth in zip(v["decisions"], v["truth"])]
     executable = [v["executable"] for v in versions if v["executable"] is not None]
     def false_decisions(output: str) -> int | None:
@@ -259,7 +265,7 @@ def summarize(rows: Sequence[dict]) -> dict:
     return {
         "b1": _rate(v["b1"] for v in families.values()),
         "families": families,
-        "pair_count": len(pairs),
+        "pair_count": pair_count,
         "stability": _rate(_rate(values) for values in stability_by_family.values()),
         "stability_case_count": sum(map(len, stability_by_family.values())),
         "unscored_rewrites": sum(r["edit_kind"] == "rewrite" and not r["stability"] for r in rows),
@@ -275,6 +281,10 @@ def summarize(rows: Sequence[dict]) -> dict:
         "program_attempts": len(executable),
         "backend_errors": sum(v["backend_errors"] for v in versions),
         "order_violations": sum(v["order_violation"] for v in versions),
-        "missed_reopenings": sum(p["missed_reopenings"] for p in pairs),
-        "unnecessary_reopenings": sum(p["unnecessary_reopenings"] for p in pairs),
+        "changed_total": pair_count,
+        "missed_reopenings": missed,
+        "reopening_recall": (pair_count - missed) / pair_count if pair_count else None,
+        "unchanged_total": pair_count,
+        "unnecessary_reopenings": unnecessary,
+        "false_alert_rate": unnecessary / pair_count if pair_count else None,
     }

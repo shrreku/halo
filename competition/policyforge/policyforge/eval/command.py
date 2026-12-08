@@ -34,7 +34,7 @@ from .b1 import prepare_amendment, score_prepared, summarize
 from .b6 import DEFAULT_COUNTS, assess_reply, asset_dir, load_slices
 from .backends import LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, _offline_environment, load_local_backend
 from .comparison import wilson_ci
-from .compile import compiler_prompt, extract_program
+from .compile import PROMPT_MODES, compiler_prompt, extract_program
 from .screen_v2 import SCREEN_V2_ROOT, load_screen_v2
 
 AMENDMENTS_PER_SEED = 120
@@ -63,7 +63,8 @@ def _replies(backend, prompts: list[str]):
         yield from generated
 
 
-def _adjudicated_items(path: Path):
+def _adjudicated_items(path: Path, *, allow_heldout: bool = False):
+    allowed_splits = ("dev", "screen", "heldout") if allow_heldout else ("dev", "screen")
     seen = set()
     with path.open(encoding="utf-8") as source:
         for index, line in enumerate(source, 1):
@@ -72,8 +73,8 @@ def _adjudicated_items(path: Path):
             try:
                 raw = json.loads(line)
                 amendment = Amendment.from_dict(raw)
-                if amendment.split not in ("dev", "screen") or amendment.id in seen:
-                    raise ValueError("expected a unique dev or screen amendment")
+                if amendment.split not in allowed_splits or amendment.id in seen:
+                    raise ValueError(f"expected a unique {' or '.join(allowed_splits)} amendment")
                 item = prepare_amendment(amendment, raw.get("stability_cases", []))
                 if not item.cases:
                     raise ValueError("adjudicated rewrites require stability_cases")
@@ -85,12 +86,12 @@ def _adjudicated_items(path: Path):
         raise ValueError(f"{path}: no adjudicated amendments")
 
 
-def _score_amendments(backend, prepared: list, seed: int, benchmark: str, output) -> dict:
+def _score_amendments(backend, prepared: list, seed: int, benchmark: str, output, prompt_mode: str) -> dict:
     rows = []
     amendments_per_batch = LOCAL_BATCH_SIZE // len(VERSIONS)
     for start in range(0, len(prepared), amendments_per_batch):
         batch = prepared[start:start + amendments_per_batch]
-        prompts = [compiler_prompt(getattr(item.amendment, version).compiler_view())
+        prompts = [compiler_prompt(getattr(item.amendment, version).compiler_view(), prompt_mode)
                    for item in batch for version in VERSIONS]
         replies = iter(_replies(backend, prompts))
         for item in batch:
@@ -132,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-heldout", action="store_true", help="explicitly enable final-split generation")
     parser.add_argument("--assets", type=Path, help="staged B6 directory for this split")
     parser.add_argument("--engine", choices=("transformers", "vllm"), default="transformers")
+    parser.add_argument("--prompt-mode", choices=PROMPT_MODES, default="zero_shot",
+                        help="B1 compiler prompt with or without a synthetic worked example")
     parser.add_argument("--amendments", type=int, default=AMENDMENTS_PER_SEED,
                         help="fresh amendments per seed (default: %(default)s, a multiple of 24)")
     parser.add_argument("--adjudicated", type=Path, help="optional dev-only JSONL of adjudicated amendments")
@@ -195,7 +198,8 @@ def main(argv: list[str] | None = None) -> int:
                 slices = {args.b6_slice: items[args.b6_offset:]}
             if not args.b6_only:
                 prepared = list(_fresh_items(args.split, args.seed, args.allow_heldout, args.amendments))
-        adjudicated = list(_adjudicated_items(args.adjudicated)) if args.adjudicated else []
+        adjudicated = (list(_adjudicated_items(args.adjudicated, allow_heldout=args.allow_heldout))
+                       if args.adjudicated else [])
         rewritten_dev = list(_adjudicated_items(args.rewritten_dev)) if args.rewritten_dev else []
         screen_v2, screen_sha = (load_screen_v2(SCREEN_V2_ROOT)
                                  if args.screen_v2 or args.screen_v2_only else ([], None))
@@ -218,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         for name, items in policy_slices.items():
             if items:
                 before = backend.replies_at_token_limit
-                b1[name] = _score_amendments(backend, items, args.seed, name, output)
+                b1[name] = _score_amendments(backend, items, args.seed, name, output, args.prompt_mode)
                 capped[name] = backend.replies_at_token_limit - before
                 print(f"{name}: {len(items)} amendments, {capped[name]} capped replies", flush=True)
         for name, items in ({} if args.skip_b6 else slices).items():
@@ -251,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         "adapter_sha256": adapter_sha,
         **backend.template_fingerprint,
         "generation": {"engine": backend.engine, "do_sample": False, "max_new_tokens": LOCAL_MAX_NEW_TOKENS,
-                       "batch_size": LOCAL_BATCH_SIZE, "enable_thinking": False,
+                       "batch_size": LOCAL_BATCH_SIZE, "enable_thinking": False, "prompt_mode": args.prompt_mode,
                        "replies_at_token_limit": backend.replies_at_token_limit},
         "replies_at_token_limit_by_slice": capped,
         "commit": _commit(),

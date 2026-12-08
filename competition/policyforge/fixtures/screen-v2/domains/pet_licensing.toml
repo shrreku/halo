@@ -1,0 +1,118 @@
+source = "https://web5.seattle.gov/animal-shelter/license/licensing-fees"
+
+[[policies]]
+edit_kind = "override"
+structures = ["composed_fees", "date_windows", "scoped_exceptions", "precedence_override"]
+note = "The repeat-late fee changes from a replacement to a supplement except for service animals. Amnesty still removes all late charges."
+fields = [
+ {name="days_late", type="int", unit="days", description="Whole days after license expiration, zero or negative if timely."},
+ {name="prior_lapses", type="int", description="Count of earlier late renewals in the current cycle."},
+ {name="altered", type="bool", description="Animal is sterilized."},
+ {name="discount_card", type="bool", description="Owner presented a qualifying discount card."},
+ {name="service", type="bool", description="Animal is registered as a service animal."},
+ {name="amnesty", type="bool", description="This renewal was received during the published amnesty."},
+]
+policy = '''
+Animal desk / Renewal charges
+
+The license itself is $29 for a sterilized animal and $53 otherwise. Discount cards halve the license charge for sterilized animals. Registered service animals have no license charge.
+
+Do not assess a late charge during amnesty. Outside amnesty, a renewal more than 30 days late is subject to a $12 late charge. If it is also more than 90 days late and has at least one earlier lapse in the cycle, @edit@ A renewal through day 30 has no late charge.
+
+Add the license and applicable late charges and return cents.
+'''
+old_clause = "replace the $12 charge with a $30 repeat-late charge."
+new_clause = "add a $30 repeat-late supplement on top of the $12 charge. For a service animal use the $30 as a replacement instead."
+strata = ["boundary","scope","priority","ordinary","coverage","boundary","ordinary","exception"]
+witnesses = [
+ [91,1,true,true,false,false,4450,5650],
+ [92,1,true,false,false,false,5900,7100],
+ [91,2,false,true,false,false,8300,9500],
+ [100,3,false,false,false,false,8300,9500],
+ [110,2,true,true,false,false,4450,5650],
+ [109,1,true,false,false,false,5900,7100],
+ [95,4,false,true,false,false,8300,9500],
+ [120,1,false,false,false,false,8300,9500],
+ [90,1,true,true,false,false,2650,2650],
+ [92,1,true,false,true,false,3000,3000],
+ [91,2,false,true,false,true,5300,5300],
+ [100,0,false,false,false,false,6500,6500],
+ [110,2,true,true,true,true,0,0],
+ [30,1,true,false,false,false,2900,2900],
+ [31,4,false,true,false,false,6500,6500],
+ [120,1,false,false,true,false,3000,3000],
+]
+old_code = "3000"
+new_code = '3000 if case["service"] else 4200'
+program = '''
+def decide(case):
+    license_fee = 5300
+    if case["altered"]:
+        license_fee = 1450 if case["discount_card"] else 2900
+    if case["service"]:
+        license_fee = 0
+    if case["amnesty"] or case["days_late"] <= 30:
+        return license_fee
+    if case["days_late"] > 90 and case["prior_lapses"] >= 1:
+        penalty = @edit@
+    else:
+        penalty = 1200
+    return license_fee + penalty
+'''
+
+[[policies]]
+edit_kind = "exception"
+structures = ["ordered_rules", "scoped_exceptions", "date_windows", "defaults", "precedence_override"]
+note = "A temporary receipt can cure a certificate defect on an ordinary renewal but leaves the dangerous-dog review and deadline in place."
+outputs = ["reject","vet_hold","danger_review","temporary","issue"]
+fields = [
+ {name="request_day", type="int", description="Application receipt day on the council clock."},
+ {name="expiry_day", type="int", description="Previous license expiration day on the same clock."},
+ {name="renewal", type="bool", description="Application renews an existing license."},
+ {name="dangerous", type="bool", description="Dog has a dangerous-animal designation."},
+ {name="certificate", type="bool", description="An active vaccination certificate is on file."},
+ {name="vet_receipt", type="bool", description="A veterinarian verified an appointment receipt."},
+ {name="local", type="bool", description="Owner resides within licensing jurisdiction."},
+]
+policy = '''
+License cards / Missing certificate protocol
+
+Check jurisdiction before licensing; reject an owner outside the district. For applications missing an active vaccination certificate, @edit@
+
+Any application that gets past the certificate check and carries a dangerous-animal designation goes to dangerous-animal review. For the rest, issue a full license if the certificate is active, or a temporary license if the certificate check let it proceed on a receipt. Use reject, vet_hold, danger_review, issue and temporary for these dispositions.
+'''
+old_clause = "put the application on veterinary hold."
+new_clause = "put the application on veterinary hold unless it is a renewal with a verified appointment receipt, received between the prior expiry day and 21 days after that expiry inclusive. Those renewal applications proceed to the next check."
+strata = ["scope","boundary","priority","ordinary","coverage","exception","boundary","ordinary"]
+witnesses = [
+ [10,10,true,false,false,true,true,"vet_hold","temporary"],
+ [31,10,true,true,false,true,true,"vet_hold","danger_review"],
+ [30,10,true,false,false,true,true,"vet_hold","temporary"],
+ [-5,-7,true,true,false,true,true,"vet_hold","danger_review"],
+ [90,81,true,false,false,true,true,"vet_hold","temporary"],
+ [5,-10,true,true,false,true,true,"vet_hold","danger_review"],
+ [31,10,true,false,false,true,true,"vet_hold","temporary"],
+ [10,10,true,true,false,true,true,"vet_hold","danger_review"],
+ [9,10,true,false,false,true,true,"vet_hold","vet_hold"],
+ [32,10,true,true,false,true,true,"vet_hold","vet_hold"],
+ [30,10,false,false,false,true,true,"vet_hold","vet_hold"],
+ [-5,-7,true,true,false,false,true,"vet_hold","vet_hold"],
+ [90,81,true,false,true,true,true,"issue","issue"],
+ [5,-10,true,true,true,true,true,"danger_review","danger_review"],
+ [31,10,true,false,false,true,false,"reject","reject"],
+ [10,10,true,true,false,false,true,"vet_hold","vet_hold"],
+]
+old_code = "False"
+new_code = 'case["renewal"] and case["vet_receipt"] and 0 <= elapsed <= 21'
+program = '''
+def decide(case):
+    if not case["local"]:
+        return "reject"
+    elapsed = case["request_day"] - case["expiry_day"]
+    substitute = @edit@
+    if not case["certificate"] and not substitute:
+        return "vet_hold"
+    if case["dangerous"]:
+        return "danger_review"
+    return "issue" if case["certificate"] else "temporary"
+'''

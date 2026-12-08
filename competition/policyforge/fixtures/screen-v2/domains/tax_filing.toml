@@ -1,0 +1,112 @@
+source = "https://www.irs.gov/payments/failure-to-file-penalty"
+
+[[policies]]
+edit_kind = "relax"
+structures = ["progressive_rounding", "composed_fees", "date_windows", "scoped_exceptions", "precedence_override"]
+note = "Credits for overlap reduce each month's percentage but never reduce the statutory floor."
+fields = [
+  {name="elapsed", type="int", unit="days", description="Whole days from the effective deadline to filing; zero or negative means timely."},
+  {name="principal", type="int", unit="cents", description="Unpaid assessment at the effective deadline, nonnegative."},
+  {name="overlap", type="int", description="Nonnegative count of late-filing periods also assessed a late-payment charge."},
+  {name="approved_relief", type="bool", description="Relief from the filing penalty was formally granted."},
+]
+policy = '''
+Revenue circular / Filing charge, individual returns
+
+Timely returns and grants of relief carry no filing charge. For all other returns count the first day of every started 30-day period after the deadline, but stop counting after five periods. Charge 5% of unpaid principal for each counted period. For up to @edit@ of those periods with a late-payment charge as well, reduce the rate by half a percentage point. Add the unrounded period charges together, then round down to cents.
+
+On returns more than 60 days late, collect at least $25, or the unpaid principal if it is smaller. Compare that minimum with the calculated charge after the overlap reduction. Return the greater amount in cents. Through day 60 return just the calculated charge.
+'''
+old_clause = "two"
+new_clause = "four"
+strata = ["ordinary","boundary","boundary","priority","exception","coverage","scope","ordinary"]
+witnesses = [
+ [61,20000,3,false,2800,2700],
+ [90,20101,4,false,2814,2713],
+ [91,40001,3,false,7600,7400],
+ [120,40001,4,false,7600,7200],
+ [121,100001,5,false,24000,23000],
+ [150,30000,9,false,7200,6900],
+ [151,200000,4,false,48000,46000],
+ [90,18000,3,false,2520,2500],
+ [60,20000,3,false,1800,1800],
+ [90,20101,2,false,2814,2814],
+ [91,10001,3,false,2500,2500],
+ [120,2000,4,false,2000,2000],
+ [121,100001,5,true,0,0],
+ [0,30000,9,false,0,0],
+ [151,0,4,false,0,0],
+ [90,17000,3,false,2500,2500],
+]
+old_code = "2"
+new_code = "4"
+program = '''
+def decide(case):
+    days = case["elapsed"]
+    if days <= 0 or case["approved_relief"]:
+        return 0
+    periods = min(5, (days + 29) // 30)
+    shared = min(periods, case["overlap"], @edit@)
+    principal = case["principal"]
+    charge = principal * (10 * periods - shared) // 200
+    if days > 60:
+        charge = max(charge, min(2500, principal))
+    return charge
+'''
+
+[[policies]]
+edit_kind = "relax"
+structures = ["ordered_rules", "date_windows", "precedence_override", "defaults", "scoped_exceptions"]
+note = "A timely request for outage relief extends the original deadline, without stacking on a longer extension."
+outputs = ["timely","late","review","invalid"]
+fields = [
+ {name="due", type="int", description="Ordinary filing deadline as a signed day number."},
+ {name="received", type="int", description="Return receipt day on the same clock."},
+ {name="extension_days", type="int", unit="days", description="Authorized ordinary extension length, zero if none."},
+ {name="outage", type="bool", description="Taxpayer was in an officially affected district on the original due day."},
+ {name="requested", type="int", description="Outage application day on the same clock. Sentinel for no request is -1000000."},
+ {name="signed", type="bool", description="Return is signed."},
+ {name="pending", type="bool", description="Administrative hold on the return."},
+]
+policy = '''
+Return intake | Outage relief
+
+Use the numbered instructions in order.
+1. An unsigned return is invalid, including returns on hold. Send signed returns on administrative hold to review regardless of dates.
+2. Add the authorized extension to the ordinary due day to establish the filing deadline. @edit@
+3. A signed return without a hold is timely through the resulting deadline, late after it. No additional grace period applies.
+'''
+old_clause = "A district outage does not alter the deadline."
+new_clause = "If a district outage is recorded and the application was received from the ordinary due day through seven days after it, inclusive, also compute a deadline 21 days after the ordinary due day. Use the later of that date and the authorized deadline."
+strata = ["boundary","ordinary","exception","scope","coverage","priority","boundary","ordinary"]
+witnesses = [
+ [0,21,0,true,0,true,false,"late","timely"],
+ [10,31,3,true,17,true,false,"late","timely"],
+ [-5,16,1,true,-2,true,false,"late","timely"],
+ [10,30,19,true,11,true,false,"late","timely"],
+ [20,28,0,true,27,true,false,"late","timely"],
+ [50,71,20,true,56,true,false,"late","timely"],
+ [7,28,10,true,7,true,false,"late","timely"],
+ [-7,0,2,true,-7,true,false,"late","timely"],
+ [0,22,0,true,0,true,false,"late","late"],
+ [10,31,3,true,18,true,false,"late","late"],
+ [-5,16,1,true,-6,true,false,"late","late"],
+ [10,30,25,true,11,true,false,"timely","timely"],
+ [20,28,0,false,27,true,false,"late","late"],
+ [50,71,20,true,56,false,true,"invalid","invalid"],
+ [7,28,10,true,7,true,true,"review","review"],
+ [-7,0,2,true,-1000000,true,false,"late","late"],
+]
+old_code = 'case["extension_days"]'
+new_code = 'max(case["extension_days"], 21) if case["outage"] and due <= request <= due + 7 else case["extension_days"]'
+program = '''
+def decide(case):
+    if not case["signed"]:
+        return "invalid"
+    if case["pending"]:
+        return "review"
+    due = case["due"]
+    request = case["requested"]
+    extension = @edit@
+    return "timely" if case["received"] <= due + extension else "late"
+'''

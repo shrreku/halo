@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 EDIT_KINDS = ("relax", "tighten", "override", "boundary", "exception", "rewrite")
 SCREEN_V2_SPLIT = "screen-v2"
 SPLITS = ("train", "dev", "dev-hard", "screen", SCREEN_V2_SPLIT, "heldout")
-TRAINABLE_SPLITS = ("train", "dev")
+TRAINABLE_SPLITS = ("train",)
 
 
 def check_training_split(split: str) -> None:

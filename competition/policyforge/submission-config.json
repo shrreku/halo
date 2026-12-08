@@ -1,0 +1,19 @@
+{
+  "track": "ft-hf",
+  "base": {
+    "repo": "Qwen/Qwen3-4B-Instruct-2507",
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554"
+  },
+  "adapter": {
+    "repo": "TODO-FINAL HF lead supplies selected public SMPO adapter",
+    "revision": "TODO-FINAL release lead supplies adapter revision",
+    "sha256": "TODO-FINAL HF lead supplies selected checkpoint weight SHA-256"
+  },
+  "training": {
+    "repo": "TODO-FINAL release lead supplies PF-RealWorld Hub dataset ID",
+    "revision": "TODO-FINAL release lead supplies PF-RealWorld Hub revision",
+    "file": "qwen-preferences.jsonl",
+    "sha256": "8427cb116978eb93fd4e1fda464be2f890432437884f69585c17d6d84827dce6"
+  },
+  "template_sha256": "c90b29cf7f15cf222f5417cc9e2a06d07d65d415283be99c14930382cfa16ad0"
+}

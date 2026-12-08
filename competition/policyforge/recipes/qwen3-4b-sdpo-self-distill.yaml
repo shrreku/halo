@@ -34,7 +34,7 @@ opd_exclude_eos: true
 # A 4B frozen reference costs ~8 GB: affordable on every flavor.
 reference_kl_coef: 0.02
 use_chunked_distillation_loss: true
-max_length: 3072
+max_length: 4608
 remove_unused_columns: false
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:

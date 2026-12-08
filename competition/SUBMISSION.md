@@ -1,10 +1,12 @@
-# PolicyForge · qwen3-4b
+# Submission
+
+## Track
 
 - Track: `ft-hf`
 - Model: `Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554`
 - Best-use tracks: Nebius, Baseten and Firecrawl
 - Team lead: @shrreku
-- Public fork branch: TODO-FINAL team lead confirms `sub/ft-hf`
+- Branch of the public fork that holds the final code: TODO-FINAL team lead confirms `sub/ft-hf`
 
 ## What changed and why
 

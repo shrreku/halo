@@ -1,0 +1,138 @@
+source = "https://wdfw.wa.gov/licenses/fishing/types-fees"
+
+[[policies]]
+edit_kind = "override"
+structures = ["composed_fees", "scoped_exceptions", "precedence_override", "defaults"]
+note = "An included endorsement is allocated to the higher-priced add-on only when both are requested under a youth bundle and time limit."
+fields = [
+ {name="resident", type="bool", description="Applicant qualifies as a resident."},
+ {name="youth", type="bool", description="Applicant qualifies for the youth discount."},
+ {name="days", type="int", unit="days", description="Length of license in days, at least one."},
+ {name="bundle", type="bool", description="Applicant purchases the combination license."},
+ {name="river", type="bool", description="River endorsement requested."},
+ {name="coast", type="bool", description="Coastal endorsement requested."},
+]
+policy = '''
+Combination license | Fee worksheet
+
+Use the two-day rate for one or two days: $14 resident / $25 visitor. Otherwise use the season rate: $38 resident / $50 visitor. A youth fee is half the applicable amount.
+
+A combination license adds $8 to the base, with no youth reduction on this line. Charge $6 for a requested river endorsement and $9 for a requested coastal endorsement except for the one included endorsement. When a combination license has requests for both endorsements, @edit@ When it has only one endorsement requested, include that one. When no endorsement is requested or the license is not a combination, no endorsement is included.
+
+Only a visitor season license with a paid coastal endorsement has the $2 coastal access charge. Add this after endorsement allocation, even for youth. Return the total in cents.
+'''
+old_clause = "include the river endorsement."
+new_clause = "include the coastal endorsement for youth on licenses of up to seven days, counting day seven. Otherwise include the river endorsement."
+strata = ["ordinary","scope","boundary","exception","priority","coverage","boundary","ordinary"]
+witnesses = [
+ [true,true,1,true,true,true,2400,2100],
+ [false,true,2,true,true,true,2950,2650],
+ [true,true,3,true,true,true,3600,3300],
+ [false,true,3,true,true,true,4400,3900],
+ [false,true,7,true,true,true,4400,3900],
+ [true,true,7,true,true,true,3600,3300],
+ [false,true,6,true,true,true,4400,3900],
+ [true,true,4,true,true,true,3600,3300],
+ [true,false,1,true,true,true,3100,3100],
+ [false,true,2,false,true,true,2750,2750],
+ [true,true,3,true,true,false,2700,2700],
+ [false,true,3,true,false,true,3300,3300],
+ [false,true,8,true,true,true,4400,4400],
+ [true,true,8,true,true,true,3600,3600],
+ [false,false,6,true,true,true,6900,6900],
+ [true,true,4,true,false,false,2700,2700],
+]
+old_code = "False"
+new_code = 'case["youth"] and days <= 7'
+program = '''
+def decide(case):
+    days = case["days"]
+    resident = case["resident"]
+    if days <= 2:
+        base = 1400 if resident else 2500
+    else:
+        base = 3800 if resident else 5000
+    if case["youth"]:
+        base = base // 2
+    river = case["river"]
+    coast = case["coast"]
+    if case["bundle"]:
+        base = base + 800
+        if river and coast:
+            if @edit@:
+                coast = False
+            else:
+                river = False
+        else:
+            river = False
+            coast = False
+    if river:
+        base = base + 600
+    if coast:
+        base = base + 900
+        if not resident and days > 2:
+            base = base + 200
+    return base
+'''
+
+[[policies]]
+edit_kind = "exception"
+structures = ["ordered_rules", "scoped_exceptions", "date_windows", "precedence_override", "defaults"]
+note = "A derby exception changes the restriction on catch-and-release only during the locally signed window and leaves record-card and license checks intact."
+outputs = ["closed","release","license","record_card","keep"]
+fields = [
+ {name="day", type="int", description="Fishing day on the regulator's day-number clock."},
+ {name="opening", type="int", description="First open day for the water on the same clock."},
+ {name="closing", type="int", description="Last open day for the water on the same clock."},
+ {name="derby_start", type="int", description="First signed derby day on the same clock. The derby lasts three calendar days."},
+ {name="derby_permit", type="bool", description="Angler is entered in the derby and can show the permit."},
+ {name="release_water", type="bool", description="This water is designated catch-and-release."},
+ {name="licensed", type="bool", description="Angler can show a valid angling license or recorded exemption."},
+ {name="record_card", type="bool", description="Angler has the required catch record card."},
+]
+policy = '''
+Waters notice / Whether a fish can be kept
+
+Start with the annual season. Outside the posted opening and closing days, including days before opening or after closing, the water is closed. Both posted endpoints are open.
+
+During the season, catch-and-release waters generally permit release only. @edit@ For cases that get past that restriction, require a valid license or recorded exemption first. Then require the catch record card. Only anglers satisfying both may keep a fish.
+
+Enter closed, release, license, record_card or keep as applicable.
+'''
+old_clause = "The derby has no bearing on that restriction."
+new_clause = "An angler with a derby permit on the derby's signed start day or either of the following two days can proceed past the release restriction. The season and paperwork rules still apply."
+strata = ["boundary","priority","boundary","scope","exception","coverage","ordinary","ordinary"]
+witnesses = [
+ [10,10,20,10,true,true,true,true,"release","keep"],
+ [12,10,20,10,true,true,false,true,"release","license"],
+ [12,10,12,10,true,true,true,false,"release","record_card"],
+ [11,10,20,10,true,true,false,false,"release","license"],
+ [0,-1,1,-1,true,true,true,true,"release","keep"],
+ [101,100,120,101,true,true,true,false,"release","record_card"],
+ [51,50,51,50,true,true,true,true,"release","keep"],
+ [1,1,1,0,true,true,false,true,"release","license"],
+ [9,10,20,9,true,true,true,true,"closed","closed"],
+ [13,10,20,10,true,true,false,true,"release","release"],
+ [12,10,11,10,true,true,true,false,"closed","closed"],
+ [11,10,20,10,false,true,false,false,"release","release"],
+ [0,-1,1,1,true,true,true,true,"release","release"],
+ [101,100,120,101,true,false,true,false,"record_card","record_card"],
+ [51,50,51,50,true,false,true,true,"keep","keep"],
+ [1,1,1,0,false,false,false,true,"license","license"],
+]
+old_code = "False"
+new_code = 'case["derby_permit"] and 0 <= day - case["derby_start"] <= 2'
+program = '''
+def decide(case):
+    day = case["day"]
+    if not (case["opening"] <= day <= case["closing"]):
+        return "closed"
+    derby = @edit@
+    if case["release_water"] and not derby:
+        return "release"
+    if not case["licensed"]:
+        return "license"
+    if not case["record_card"]:
+        return "record_card"
+    return "keep"
+'''

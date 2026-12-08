@@ -16,7 +16,7 @@ lora_target_modules:
 - up_proj
 - down_proj
 
-dataset: /mnt/pf/data/prose-aug/mix.jsonl
+dataset: data/prose-aug/mix.jsonl
 # Halo defaults to the "prompt" conversation column.
 max_length: 2048
 packing: true
@@ -43,8 +43,8 @@ data_seed: 42
 
 save_strategy: epoch
 eval_strategy: "no"
-# The Modal launcher overrides this with /mnt/pf/runs/<run-id>/checkpoints.
-output_dir: /mnt/pf/runs/prose-aug/checkpoints
+# The launcher overrides the output directory for each run.
+output_dir: runs/prose-aug/checkpoints
 logging_steps: 10
 logging_first_step: true
 report_to: none

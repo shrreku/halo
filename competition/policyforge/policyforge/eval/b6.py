@@ -1,6 +1,6 @@
 """Frozen B6 slices and deterministic local scorers.
 
-GSM8K uses the last number and MMLU-Pro prefers an explicit answer marker.
+GSM8K prefers a boxed number and MMLU-Pro prefers an explicit uppercase option marker.
 IFEval uses strict prompt-level scoring over six supported instruction kinds.
 Unlike the official loose evaluator, it tries no response variants. Blank
 replies fail even negative-only checks, and end phrases must be literal
@@ -32,27 +32,40 @@ IFEVAL_ARGS = {
     "keywords:forbidden_words": "forbidden_words",
     "detectable_format:title": None,
 }
-NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)")
-ANSWER_IS = re.compile(r"\banswer is\s*\(?([A-J])\)?\b", re.IGNORECASE)
-ANSWER_COLON = re.compile(r"\b(?:final\s+)?answer:\s*\(?([A-J])\)?\b", re.IGNORECASE)
-LETTER = re.compile(r"\(?([A-J])\)?[.)]?", re.IGNORECASE)
-OPTION_START = re.compile(r"^\(?([A-J])(?:\)|\.)(?:\s|$)", re.IGNORECASE)
+NUMBER = re.compile(
+    r"(?<![\w.])(?:[+-]?(?:\\?\$)?|\\?\$[+-]?)(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+    r"(?!\w|\.\d)"
+)
+BOXED = re.compile(r"\\boxed\s*\{\s*([^{}]*?)\s*\}")
+ANSWER_MARKER = re.compile(
+    r"\b(?:(?P<final>(?i:final\s+answer)\b)(?:\s+(?i:is)\b)?\s*:?|(?i:answer(?:\s+is\b\s*:?|\s*:)))\s*"
+    r"(?:\(([A-J])\)|([A-J])(?=[ \t]*(?:$|[.)!,;:?\n—-])))"
+)
+LETTER = re.compile(r"(?:\(([A-J])\)|([A-J])\)?)[.]?")
+OPTION_START = re.compile(r"^(?:\(([A-J])\)|([A-J])[.)])(?:\s|$)")
 
 
 def _number(reply: str) -> Decimal | None:
-    cleaned = re.sub(r"\\boxed\s*\{([^{}]*)\}", r"\1", reply)
-    numbers = NUMBER.findall(cleaned.translate(str.maketrans("", "", "$,*")))
-    return Decimal(numbers[-1]) if numbers else None
+    for boxed in reversed(BOXED.findall(reply)):
+        if NUMBER.fullmatch(boxed):
+            break
+    else:
+        numbers = NUMBER.findall(reply)
+        if not numbers:
+            return None
+        boxed = numbers[-1]
+    return Decimal(boxed.translate(str.maketrans("", "", "\\$,")))
 
 
 def _letter(reply: str) -> str | None:
     cleaned = reply.replace("*", "").strip()
-    for pattern in (ANSWER_IS, ANSWER_COLON):
-        if matches := pattern.findall(cleaned):
-            return matches[-1].upper()
-    last_line = cleaned.split("\n")[-1].strip()
+    matches = list(ANSWER_MARKER.finditer(cleaned))
+    if matches:
+        match = next((match for match in reversed(matches) if match["final"]), matches[-1])
+        return match[2] or match[3]
+    last_line = cleaned.rsplit("\n", 1)[-1].strip()
     match = LETTER.fullmatch(last_line) or OPTION_START.match(last_line)
-    return match[1].upper() if match else None
+    return (match[1] or match[2]) if match else None
 
 
 def _ifeval_check(kind: str, args: dict, reply: str) -> bool:

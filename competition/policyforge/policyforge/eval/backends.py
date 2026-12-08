@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -18,7 +19,7 @@ from urllib.request import (HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Prox
                             Request, build_opener)
 
 from ._deadline import deadline
-from .chat_template import eval_template
+from .chat_template import eval_template, muse_glimmer_template
 
 
 class BackendError(RuntimeError):
@@ -279,14 +280,23 @@ def _local_model_path(model: str) -> Path:
     return path
 
 
-def _is_ministral_composite(model: Path) -> bool:
+def _model_family(model: Path) -> str | None:
     config = json.loads((model / "config.json").read_text())
-    return config.get("model_type") == "mistral3" and config.get("text_config", {}).get("model_type") == "ministral3"
+    model_type = config.get("model_type")
+    if model_type == "mistral3" and config.get("text_config", {}).get("model_type") == "ministral3":
+        return "ministral3_composite"
+    return model_type
+
+
+class _UnverifiedMinistralTemplate(ValueError):
+    pass
 
 
 class _LocalChat:
     replies_at_token_limit = 0
     ministral_composite = False
+    muse_glimmer = False
+    _ministral_template_override: str | None = None
 
     def _render(self, prompt: str) -> str:
         template_options = {}
@@ -294,7 +304,15 @@ class _LocalChat:
             # The native template uses today's date in its default system prompt.
             # Fix the clock so base, adapter and training prompts match across reruns.
             # Full SFT checkpoints already carry the verified pinned template.
-            template_options["chat_template"] = eval_template(self.tokenizer.chat_template)
+            template = getattr(self, "_ministral_template_override", None)
+            if template is None:
+                try:
+                    template = eval_template(self.tokenizer.chat_template)
+                except ValueError as error:
+                    raise _UnverifiedMinistralTemplate(str(error)) from None
+            template_options["chat_template"] = template
+        elif self.muse_glimmer:
+            template_options["chat_template"] = muse_glimmer_template()
         # Qwen3 supports this switch. Templates without a thinking mode ignore it.
         return self.tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt}], tokenize=False,
@@ -305,7 +323,7 @@ class _LocalChat:
         return self.tokenizer.encode(self._render(prompt), add_special_tokens=False)
 
     def _template_fingerprint(self, model: Path) -> dict:
-        """Hash a fixed rendered eval chat and local tokenizer assets by relative path."""
+        """Record the exact assets and a separate fingerprint for format-equivalent templates."""
         rendered = self._render("PolicyForge tokenizer fingerprint v1.")
         rendered_sha = hashlib.sha256(rendered.encode()).hexdigest()
         files = set()
@@ -318,13 +336,36 @@ class _LocalChat:
             with path.open("rb") as source:
                 file_hashes[path.relative_to(model).as_posix()] = hashlib.file_digest(source, "sha256").hexdigest()
         parts = {"rendered_sha256": rendered_sha, "tokenizer_file_sha256": file_hashes}
+        compatible_files = {name: digest for name, digest in file_hashes.items()
+                            if name != "chat_template.jinja" and not name.startswith("chat_templates/")}
+        if "tokenizer_config.json" in compatible_files:
+            config = json.loads((model / "tokenizer_config.json").read_text(encoding="utf-8"))
+            config.pop("chat_template", None)
+            compatible_files["tokenizer_config.json"] = hashlib.sha256(
+                json.dumps(config, sort_keys=True).encode()).hexdigest()
+        probes = [rendered, self._render('Compile this policy.\n{"case": "signed-day window", "amount": -3}')]
+        compatible = {
+            "version": 1,
+            "probes": [(hashlib.sha256(probe.encode()).hexdigest(),
+                        self.tokenizer.encode(probe, add_special_tokens=False)) for probe in probes],
+            "tokenizer_file_sha256": compatible_files,
+        }
         return {"template_sha256": hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest(),
+                "template_compat_sha256": hashlib.sha256(json.dumps(compatible, sort_keys=True).encode()).hexdigest(),
                 **parts}
 
 
 def _hits_token_limit(tokens: list[int], eos_ids: set[int]) -> bool:
     # Transformers pads rows that finish before other rows in a batch.
     return len(tokens) == LOCAL_MAX_NEW_TOKENS and eos_ids.isdisjoint(tokens[:-1])
+
+
+def _ensure_chat_template(tokenizer, model: Path) -> None:
+    if getattr(tokenizer, "chat_template", None):
+        return
+    template_file = model / "chat_template.jinja"
+    if template_file.is_file():
+        tokenizer.chat_template = template_file.read_text(encoding="utf-8")
 
 
 class TransformersBackend(_LocalChat):
@@ -334,15 +375,18 @@ class TransformersBackend(_LocalChat):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
-        self.ministral_composite = _is_ministral_composite(model)
+        family = _model_family(model)
+        self.ministral_composite = family == "ministral3_composite"
+        self.muse_glimmer = family == "muse_glimmer"
         model_class = AutoModelForCausalLM
-        if self.ministral_composite:
+        if self.ministral_composite or self.muse_glimmer:
             from transformers import AutoModelForImageTextToText
 
             model_class = AutoModelForImageTextToText
 
         self.torch = torch
         self.tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True, token=False)
+        _ensure_chat_template(self.tokenizer, model)
         self.tokenizer.padding_side = "left"
         if self.tokenizer.pad_token_id is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
@@ -384,14 +428,22 @@ class TransformersBackend(_LocalChat):
 class VLLMBackend(_LocalChat):
     engine = "vllm"
 
-    def __init__(self, model: Path, adapter: Path | None):
-        self.ministral_composite = _is_ministral_composite(model)
+    def __init__(self, model: Path, adapter: Path | None, *, enforce_eager: bool = True):
+        family = _model_family(model)
+        self.ministral_composite = family == "ministral3_composite"
+        self.muse_glimmer = family == "muse_glimmer"
         if self.ministral_composite and adapter is not None:
             raise ValueError("Ministral composite LoRA adapters require --engine transformers")
 
-        from vllm import LLM, SamplingParams
+        import vllm
 
-        options = {}
+        parameters = inspect.signature(vllm.LLM).parameters
+        options = {"enforce_eager": enforce_eager}
+        if "generation_config" in parameters or (
+                any(param.kind is inspect.Parameter.VAR_KEYWORD for param in parameters.values())
+                and hasattr(vllm, "EngineArgs")
+                and "generation_config" in inspect.signature(vllm.EngineArgs).parameters):
+            options["generation_config"] = "vllm"
         self.lora_request = None
         if adapter is not None:
             from vllm.lora.request import LoRARequest
@@ -404,9 +456,17 @@ class VLLMBackend(_LocalChat):
                 raise ValueError("LoRA rank exceeds vLLM's supported range")
             options.update(enable_lora=True, max_lora_rank=max_rank)
             self.lora_request = LoRARequest("policyforge", 1, str(adapter))
-        self.weights = LLM(model=str(model), tokenizer=str(model), trust_remote_code=False, **options)
+        self.weights = vllm.LLM(model=str(model), tokenizer=str(model), trust_remote_code=False, **options)
         self.tokenizer = self.weights.get_tokenizer()
-        self.params = SamplingParams(temperature=0, max_tokens=LOCAL_MAX_NEW_TOKENS)
+        if (self.ministral_composite or self.muse_glimmer) and (
+            not hasattr(self.tokenizer, "apply_chat_template")
+            or not getattr(self.tokenizer, "chat_template", None)
+        ):
+            from transformers import AutoTokenizer
+
+            self.tokenizer = AutoTokenizer.from_pretrained(str(model), local_files_only=True, token=False)
+        _ensure_chat_template(self.tokenizer, model)
+        self.params = vllm.SamplingParams(temperature=0, max_tokens=LOCAL_MAX_NEW_TOKENS)
 
     def generate(self, prompts: list[str]) -> list[str]:
         requests = [{"prompt_token_ids": self._encode(prompt)} for prompt in prompts]
@@ -416,8 +476,9 @@ class VLLMBackend(_LocalChat):
         return [result.text for result in outputs]
 
 
-def load_local_backend(model: str, adapter: Path | None, engine: str, *, expect_template_sha: str | None = None):
-    """Use staged weights only. Local inference has no request cache or replay ledger."""
+def load_local_backend(model: str, adapter: Path | None, engine: str, *, expect_template_sha: str | None = None,
+                       enforce_eager: bool = True):
+    """Use staged weights and optionally require the base's exact or rendered compatibility SHA."""
     _offline_environment()
     model_path = _local_model_path(model)
     if adapter is not None:
@@ -427,10 +488,26 @@ def load_local_backend(model: str, adapter: Path | None, engine: str, *, expect_
             raise ValueError("--adapter must be a staged LoRA adapter")
         if not (adapter / "adapter_model.safetensors").is_file():
             raise ValueError("--adapter must contain adapter_model.safetensors")
-    backend = {"transformers": TransformersBackend, "vllm": VLLMBackend}[engine](model_path, adapter)
-    backend.template_fingerprint = backend._template_fingerprint(model_path)
-    observed = backend.template_fingerprint["template_sha256"]
-    if expect_template_sha is not None and observed != expect_template_sha:
-        raise ValueError(f"template/tokenizer SHA-256 mismatch: expected {expect_template_sha}, got {observed}")
+    options = {"enforce_eager": enforce_eager} if engine == "vllm" else {}
+    backend = {"transformers": TransformersBackend, "vllm": VLLMBackend}[engine](model_path, adapter, **options)
+    try:
+        fingerprint = backend._template_fingerprint(model_path)
+    except _UnverifiedMinistralTemplate:
+        # A reformatted pinned template may have no clock and a different raw SHA.
+        # It must match the caller's compatibility SHA before the backend is returned.
+        template = backend.tokenizer.chat_template
+        if expect_template_sha is None or not isinstance(template, str) or "strftime_now" in template:
+            raise
+        backend._ministral_template_override = template
+        fingerprint = backend._template_fingerprint(model_path)
+    observed = fingerprint["template_sha256"]
+    if expect_template_sha is not None:
+        if expect_template_sha == observed and getattr(backend, "_ministral_template_override", None) is None:
+            fingerprint["template_verification"] = "exact"
+        elif expect_template_sha == fingerprint.get("template_compat_sha256"):
+            fingerprint["template_verification"] = "rendered"
+        else:
+            raise ValueError(f"template/tokenizer SHA-256 mismatch: expected {expect_template_sha}, got {observed}")
+    backend.template_fingerprint = fingerprint
     backend.model_path = str(model_path)
     return backend

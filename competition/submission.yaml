@@ -8,7 +8,7 @@ title: Execution-guided policy repair with qwen3-4b
 description: Post-train a policy compiler in Halo on verified passing and failing programs. Score reopening decisions before and after policy amendments by executing both versions on paired facts.
 base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 run:
-  command: python /tmp/policyforge-ft-hf/evaluator/scripts/submission_eval.py eval --config /tmp/policyforge-ft-hf/evaluator/submission-config.json --root /tmp/policyforge-ft-hf
+  command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-hf/evaluator/scripts/submission_eval.py; fi; exec python \"$script\" smoke --root /tmp/policyforge-ft-hf --arm tuned \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
   hardware: RTX 6000 PRO
@@ -41,9 +41,9 @@ finetune:
   - 'Nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast'
   - 'Nebius: openai/gpt-oss-120b'
   - 'Baseten: deepseek-ai/DeepSeek-V4-Flash-0731'
-  eval_command: python /tmp/policyforge-ft-hf/evaluator/scripts/submission_eval.py eval --config /tmp/policyforge-ft-hf/evaluator/submission-config.json --root /tmp/policyforge-ft-hf
+  eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf"
   eval_data: Fresh dev and dev-hard from competition/policyforge/policyforge/world; sealed screen-v2 and real-statutes-eval under competition/policyforge/fixtures; B6 42 strict IFEval, 200 GSM8K,
-    200 MMLU-Pro staged from public source revisions pinned in eval/b6.py.
+    200 MMLU-Pro in fixtures/b6-dev, with pinned source revisions and slice hashes.
   post: TODO-FINAL team lead supplies the X post that links the public writeup
 partner:
   used: Nebius Token Factory and Baseten hosted open-weight teacher inference. Firecrawl retrieved source materials with recorded reuse terms. Hugging Face Jobs ran training and evaluation; Modal
@@ -64,7 +64,7 @@ agents:
 - name: Claude Code
   model: Opus
 notes: Training command describes the seed-101 probe, with checkpoint-98 taken after epoch one in a two-epoch schedule. TODO-FINAL HF lead supplies selected checkpoint, training command and seed.
-  TODO-FINAL evaluation lead fills measured run.minutes and evidence artifact paths. TODO-FINAL team lead confirms attribution, agent versions, applicable sanitized trajectories and final_review.
+  TODO-FINAL evaluation lead fills measured smoke run.minutes and evidence artifact paths. TODO-FINAL team lead confirms attribution, agent versions, applicable sanitized trajectories and final_review.
 limitations: B1 covers finite verifier witnesses. Dev seeds change generated inputs for a single trained adapter. Fixed suites have one set of observations. These workloads require the public
   vLLM image for matched numerical evaluation.
 extra:
@@ -72,10 +72,8 @@ extra:
   model_revision: "cdbee75f17c01a7cc42f958dc650907174af0554"
   training_image: "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
-  setup_command: "python competition/policyforge/scripts/submission_eval.py bundle --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-hf"
-  stage_command: "python competition/policyforge/scripts/submission_eval.py stage --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-hf"
-  b6_stage_command: "python competition/policyforge/scripts/submission_eval.py stage-b6 --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-hf"
   stage_training_command: "python competition/policyforge/scripts/submission_eval.py stage-training --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-hf"
-  fixture_command: "python /tmp/policyforge-ft-hf/evaluator/scripts/submission_eval.py eval --config /tmp/policyforge-ft-hf/evaluator/submission-config.json --root /tmp/policyforge-ft-hf --fixture"
+  base_setup_command: "python competition/policyforge/scripts/submission_eval.py bundle --root /tmp/policyforge-ft-hf"
+  fixture_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf --fixture"
   data_export: "competition/policyforge/scripts/export_pf_realworld.py"
   release_check: "python competition/policyforge/scripts/check_submission.py"

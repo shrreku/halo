@@ -28,9 +28,9 @@ The `amendments` configuration contains train-only old and new policy versions, 
 | Catala | Apache-2.0 examples at the pinned source revision. [Catala examples](https://github.com/CatalaLang/catala-examples) |
 | OPA Gatekeeper Library | Apache-2.0 examples at the pinned source revision. [Gatekeeper Library](https://github.com/open-policy-agent/gatekeeper-library) |
 | Synthetic blueprints | CC0-1.0 source blueprints. |
-| Firecrawl | Retrieval transport. The underlying publication and license appear in the source provenance. |
+| Web policy pages (Tavily discovery, Firecrawl scrape) | The New York Public Library, State of Maine and City of Phoenix. Each row records the page owner, URL and retrieval date. Open-weight models generated amendments from published fee, fine and rule facts. Maine and Phoenix carry source-terms labels for factual derivatives. Some NYPL versions retain source prose and require a reuse-rights decision before publication. |
 
-These are source terms. The receipt's per-file rights and generator provenance govern any release decision about the derived rows. The currently frozen amendments include eCFR, Catala, OPA, licensed Firecrawl acquisitions and synthetic blueprints. EUR-Lex has no rows in that snapshot.
+These are source terms. The receipt's per-file rights and generator provenance govern any release decision about the derived rows. The frozen amendments include eCFR, Catala, OPA, public web policy pages and PolicyForge-authored blueprints. EUR-Lex has no rows in that snapshot.
 
 ## How verification works
 

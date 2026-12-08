@@ -1,10 +1,12 @@
-# PolicyForge · muse-glimmer-30b
+# Submission
+
+## Track
 
 - Track: `ft-meta`
 - Model: `meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7`
 - Best-use tracks: Nebius, Baseten and Firecrawl
 - Team lead: @shrreku
-- Public fork branch: TODO-FINAL team lead confirms `sub/ft-meta`
+- Branch of the public fork that holds the final code: TODO-FINAL team lead confirms `sub/ft-meta`
 
 ## What changed and why
 

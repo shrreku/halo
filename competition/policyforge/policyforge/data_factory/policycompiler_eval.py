@@ -19,6 +19,8 @@ DATA_SHA = "a569fec269c139ca41f9a50ae56361ed69f4bcb22c65f789c08ab78e0077bdce"
 LICENSE_SHA = "5eb6ef483d8d53b183036cc438ca3e7abefe09bef3f5862b2d63a482869cb6e3"
 COUNTS = (80, 205)
 OUTPUTS = ["ALLOW", "DENY"]
+# The pinned upstream README prints this policy, its rule and its runtime examples.
+EXPOSED_POLICY_IDS = ("expense_058",)
 
 
 def _check(raw: bytes, expected_hash: str) -> None:
@@ -102,6 +104,10 @@ def policycompiler_view(policy: dict, ontology: dict[str, dict]) -> dict:
     return PolicyVersion(text, fields, OUTPUTS, "").compiler_view()
 
 
+def policycompiler_prompt(policy: dict, ontology: dict[str, dict]) -> str:
+    return compiler_prompt(policycompiler_view(policy, ontology))
+
+
 def runtime_case(raw: dict, ontology: dict[str, dict]) -> dict:
     state = raw["state"]
     action = raw["proposed_action"]["name"]
@@ -133,27 +139,38 @@ def gold_program(policy: dict) -> str:
     return "def decide(case):\n" + "".join(clauses) + "    return 'ALLOW'"
 
 
-def score_policycompiler(data: dict, generate) -> tuple[dict, list[dict]]:
+def score_policycompiler(data: dict, generate, *, policy_receipts: list[dict] | None = None) -> tuple[dict, list[dict]]:
     """Generate one program per held-out policy and count every runtime case."""
     ontology = data["ontology"]
     policies = data["policies"]
-    prompts = [compiler_prompt(policycompiler_view(policy, ontology)) for policy in policies]
+    prompts = [policycompiler_prompt(policy, ontology) for policy in policies]
     predictions = []
-    for policy, reply in zip(policies, generate(prompts), strict=True):
+    for policy, prompt, reply in zip(policies, prompts, generate(prompts), strict=True):
         if not isinstance(reply, str):
             raise ValueError("benchmark backend must supply a string for each policy")
         rows = policy["runtime_cases"]
         program = extract_program(reply)
         cases = [runtime_case(case, ontology) for case in rows]
-        try:
-            result = run_rule(program or "", cases)
-        except (ValueError, UnicodeError, RecursionError):
-            result = None
+        result = None
+        error = "no_program"
+        if program is not None:
+            try:
+                result = run_rule(program, cases)
+                error = result.error if not result.ok else None
+            except (ValueError, UnicodeError, RecursionError) as exc:
+                error = type(exc).__name__
+        if policy_receipts is not None:
+            policy_receipts.append({"policy_id": policy["policy_index"],
+                                    "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+                                    "reply": reply, "program": program, "error": error})
         for index, row in enumerate(rows):
-            value = result.outputs[index] if result and result.ok and not result.case_errors[index] else None
+            case_error = error if error is not None else result.case_errors[index]
+            value = result.outputs[index] if case_error is None else None
+            if case_error is None and value not in OUTPUTS:
+                case_error = "invalid_verdict"
             predictions.append({"policy_id": policy["policy_index"], "case_index": index,
                                 "expected": row["expected_decision"],
-                                "predicted": value if value in OUTPUTS else None})
+                                "predicted": value if case_error is None else None, "error": case_error})
     total = len(predictions)
     denied = sum(row["expected"] == "DENY" for row in predictions)
     allowed = total - denied

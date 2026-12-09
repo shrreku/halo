@@ -24,7 +24,7 @@ PF-RealWorld was prepared for the **White Circle Halo Competition**. Each exampl
 | `qwen-preferences` | 1,548 | Halo SMPO/DPO preference pairs from Qwen3-4B rollouts, surgical repairs, and audited synthetic pairs (17 NYPL-derived pairs withheld). |
 | `glimmer-sdpo` | 9,808 | Offline self-distillation (`messages`, `passed`, `answer` counterexamples, `solution` verified program) for Muse-Glimmer-30B (216 NYPL-derived rows withheld). |
 | `qwen-sdpo` | 3,100 | Balanced offline self-distillation rows for Qwen3-4B (69 NYPL-derived rows withheld). |
-| `teacher-pool-verified` | 11,641 | C1-verified open-weight teacher programs across 18 teacher configurations on Nebius, Baseten, and OpenRouter covering 1,267/1,284 NYPL-free amendment versions; every row carries `generated_with`, `messages`, `program`, and joined `source_provenance`. |
+| `teacher-pool-verified` | 11,641 | C1-verified open-weight teacher programs across 17 teacher configurations on Nebius, Baseten, and OpenRouter covering 1,267/1,284 NYPL-free amendment versions; every row carries `generated_with`, `messages`, `program`, and joined `source_provenance`. |
 
 `receipt.json` records exact SHA-256 hashes, row counts, withheld counts, per-generator counts, and the 12-suite offline overlap firewall results. `provenance/<config>.jsonl` maps each exported row to its source run, generator list, and amendment provenance. Only files whose SHA-256 matches a training run receipt reproduce that checkpoint byte-for-byte.
 

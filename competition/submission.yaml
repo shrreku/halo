@@ -1,28 +1,43 @@
 schema: 1
 track: ft-meta
 partner_tracks:
+- modal
 - nebius
-- baseten
+- openrouter
 - firecrawl
-title: Execution-guided policy repair with muse-glimmer-30b
-description: Post-train a policy compiler in Halo on verified passing and failing programs. Score reopening decisions before and after policy amendments by executing both versions on paired facts.
+- baseten
+title: "PolicyForge: execution-verified policy compilation with Muse-Glimmer-30B via Halo SMPO"
+description: >-
+  PolicyForge compiles each version of an amended written policy once into an executable
+  restricted-Python decide(case) rule without seeing evaluation cases, then executes both
+  versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). We train
+  Muse-Glimmer-30B in Halo using length-normalized SMPO with a chosen-only CE anchor over
+  execution-verified preferences from PF-RealWorld (eCFR, Catala, OPA, Firecrawl/Tavily
+  facts-only web derivatives, CC0 blueprints; NYPL rows withheld) and our C1-verified
+  multi-teacher pool (11,641 open-weight programs across Nebius, Baseten, and OpenRouter).
+  TODO-FINAL ROUND3-META adds the final matched-environment three-seed B1 headline and B6 retention.
 base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 run:
   command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-meta/evaluator/scripts/submission_eval.py; fi; exec python \"$script\" smoke --root /tmp/policyforge-ft-meta --arm tuned \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
   hardware: H200
-  minutes: null
+  minutes: null # TODO-FINAL ROUND3-META fills measured smoke runtime in minutes
 result:
-  metric: Family-macro B1, arithmetic mean across three fresh dev samples
+  metric: Family-macro B1 four-decision pair success across three fresh dev seeds
   unit: fraction
-  baseline: null
-  value: null
-  repeats: null
-  seed: null
-  conditions: Eval seeds 303, 101, 202; 120 dev and 48 dev-hard amendments per seed; greedy zero-shot vLLM, batch 8, 1024 new tokens. Fixed Screen v2, statutes and B6 run once per arm. TODO-FINAL
-    evaluation lead adds measured values, repeats, all scored points and training seed.
-  points: []
+  baseline: null # TODO-FINAL ROUND3-META matched-env base 3-seed mean
+  value: null # TODO-FINAL ROUND3-META matched-env final adapter 3-seed mean
+  repeats: 3
+  seed: null # TODO-FINAL ROUND3-META training seed of selected adapter
+  conditions: >-
+    Eval seeds 303, 101, 202; 120 fresh dev and 48 fresh dev-hard amendments per seed; greedy
+    zero-shot vLLM decoding on public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0, batch 8,
+    1,024-token cap, Glimmer final channel open. Fixed sealed Screen v2 (24 amendments, 192
+    pairs), Real-statutes (17 amendments, 119 pairs), and B6 (42 IFEval, 200 GSM8K, 200
+    MMLU-Pro) run once per arm. TODO-FINAL ROUND3-META fills matched-environment numbers and
+    confirming seed.
+  points: [] # TODO-FINAL ROUND3-META adds per-seed dev, dev-hard, screen-v2, real-statutes, B6, and PolicyCompiler points
 optimization:
   category: ''
   dataset: ''
@@ -30,43 +45,91 @@ optimization:
   dataset_reason: ''
   post: ''
 finetune:
-  checkpoint: TODO-FINAL publish shreku/muse-glimmer-30b-policyforge-smpo-r1 or its selected successor
+  checkpoint: "TODO-FINAL publish selected Round 3 Muse-Glimmer-30B adapter on Hugging Face with immutable 40-char revision"
   recipe: competition/policyforge/recipes/muse-glimmer-30b-smpo-lora.yaml
-  command: torchrun --nproc_per_node=1 scripts/training/preference/smpo.py competition/policyforge/recipes/muse-glimmer-30b-smpo-lora.yaml --dataset=/tmp/policyforge-ft-meta/train.jsonl --output_dir=/tmp/policyforge-ft-meta/checkpoints
+  command: >-
+    TODO-FINAL confirm final Round 3 Halo SMPO launch command (seed, lr, epochs, dataset file);
+    pilot reference: torchrun --nproc_per_node=1 scripts/training/preference/smpo.py
+    competition/policyforge/recipes/muse-glimmer-30b-smpo-lora.yaml
+    --dataset=/tmp/policyforge-ft-meta/train.jsonl --output_dir=/tmp/policyforge-ft-meta/checkpoints
     --report_to=none --learning_rate=5e-5 --num_train_epochs=2 --seed=303 --data_seed=303
-  dataset: TODO-FINAL PF-RealWorld public dataset ID and revision with configuration glimmer-preferences
+  dataset: "TODO-FINAL public Hugging Face dataset ID and immutable revision for PF-RealWorld (NYPL-free) + teacher-pool-verified"
   dataset_code: competition/policyforge/policyforge/data_factory/cli.py
   generated_with:
-  - 'Local: meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7'
-  - 'Nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast'
-  - 'Nebius: openai/gpt-oss-120b'
-  - 'Baseten: deepseek-ai/DeepSeek-V4-Flash-0731'
+  - "Local: meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7"
+  - "Nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
+  - "Nebius: deepseek-ai/DeepSeek-V4-Pro-0813"
+  - "Nebius: openai/gpt-oss-120b"
+  - "Nebius: moonshotai/Kimi-K3.1-Pro"
+  - "Nebius: moonshotai/Kimi-K3.1-Pro@no-thinking"
+  - "Nebius: nvidia/Nemotron-3-Ultra-550b-a55b"
+  - "Nebius: nvidia/Nemotron-3-Ultra-550b-a55b@no-thinking"
+  - "Nebius: zai-org/GLM-5.4"
+  - "Nebius: meta-models/muse-spark-open"
+  - "Nebius: Qwen/Qwen3.8-27B@no-thinking"
+  - "Nebius: MiniMaxAI/MiniMax-M3.1-Flash"
+  - "Nebius: reflection/beam"
+  - "Baseten: deepseek-ai/DeepSeek-V4-Flash-0731"
+  - "Baseten: deepseek-ai/DeepSeek-V4.1-Flash-1017"
+  - "Baseten: moonshotai/Kimi-K3@no-thinking"
+  - "Baseten: moonshotai/Kimi-K3.1-Pro@no-thinking"
+  - "Baseten: reflection/Beam-1.0"
+  - "OpenRouter: deepseek/deepseek-v4.1-flash"
+  - "OpenRouter: qwen/qwen4-35b-a3b"
+  - "OpenRouter: xiaomi/mimo-v2.6-flash"
   eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-meta"
-  eval_data: Fresh dev and dev-hard from competition/policyforge/policyforge/world; sealed screen-v2 and real-statutes-eval under competition/policyforge/fixtures; B6 42 strict IFEval, 200 GSM8K,
-    200 MMLU-Pro in fixtures/b6-dev, with pinned source revisions and slice hashes.
-  post: TODO-FINAL team lead supplies the X post that links the public writeup
+  eval_data: >-
+    Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world;
+    sealed screen-v2 (24 amendments) and real-statutes-eval (17 amendments) under
+    competition/policyforge/fixtures; pinned B6 slices (42 strict IFEval, 200 GSM8K, 200
+    MMLU-Pro) under competition/policyforge/fixtures/b6-dev.
+  post: "TODO-FINAL public X post URL linking to the public writeup"
 partner:
-  used: Nebius Token Factory and Baseten hosted open-weight teacher inference. Firecrawl retrieved source materials with recorded reuse terms. Hugging Face Jobs ran training and evaluation; Modal
-    ran project baselines and experiments. Tavily located source URLs. OpenAI adjudicated evaluation fixtures.
-  url: TODO-FINAL team lead supplies public writeup or project URL
+  used: >-
+    Modal ($151.21 settled across 189 ledger entries as of Dec 9): Halo LoRA smokes, SFT,
+    offline GRPO, 2xH200 online GRPO, Glimmer NYPL-free evals, and multi-seed vLLM runs.
+    Nebius Token Factory ($71.22 settled, 19 entries): PF-RealWorld consensus, gpt-oss-120b
+    surgical repair, and 5,568 C1-verified open-weight teacher programs. Baseten ($34.16
+    settled, 11 entries): open-weight DeepSeek/Kimi/Beam teacher inference and 4,193
+    C1-verified teacher programs. OpenRouter ($4.70 settled, 8 entries): compile-once
+    baselines and 1,880 C1-verified open-weight teacher programs. Firecrawl (150 credits
+    settled, paired with Tavily 30 credits): real public-sector policy scraping (Maine and
+    Phoenix facts-only derivatives retained; NYPL withheld). Hugging Face Jobs (95.06 credits
+    settled, 96 entries) ran 1xH200 Glimmer SMPO training and evals. Daytona was not used.
+    White Circle ran only small feasibility probes ($0.00 settled; not claimed in
+    partner_tracks). TODO-FINAL reconcile final Round 3 ledger totals before freeze.
+  url: "TODO-FINAL public writeup URL on Hugging Face Space or Lovable"
   video: ''
 final_review: false
-trajectories: []
+trajectories: [] # TODO-FINAL upload scrubbed trajectories archive (built via scripts/export_trajectories.py) and link here
 builds_on:
-- White Circle Halo SMPO trainer and model support. https://github.com/whitecircle/halo
-- meta-models/Muse-Glimmer-30B at 1297fd7dfeac4598948a5d15886968435c81c2b7. https://huggingface.co/meta-models/Muse-Glimmer-30B
-- The eCFR, Catala examples, and OPA Gatekeeper Library source materials and the IFEval, GSM8K, and MMLU-Pro benchmarks are credited in the PF-RealWorld card and writeup.
-writeup: TODO-FINAL team lead supplies the public Hugging Face Space or Lovable writeup URL
-artifacts: []
+- "White Circle Halo SMPO trainer and Muse-Glimmer model support (https://github.com/whitecircle/halo)"
+- "meta-models/Muse-Glimmer-30B at revision 1297fd7dfeac4598948a5d15886968435c81c2b7 (https://huggingface.co/meta-models/Muse-Glimmer-30B)"
+- "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6/DeonticBench/PolicyCompiler evaluation benchmarks credited in the PF-RealWorld dataset card"
+writeup: "TODO-FINAL public Hugging Face Space or Lovable writeup URL"
+artifacts: [] # TODO-FINAL add committed/public evidence paths for Round 3 matched 3-seed evaluation
 agents:
+- name: Claude Code
+  model: Claude Opus / Sonnet
 - name: Codex
   model: gpt-6.2-sol
-- name: Claude Code
-  model: Opus
-notes: Candidate r1 used 558 pairs and checkpoint-70. TODO-FINAL Meta lead confirms the checkpoint and release checksum. TODO-FINAL evaluation lead fills measured smoke run.minutes and evidence artifact
-  paths. TODO-FINAL team lead confirms attribution, agent versions, applicable sanitized trajectories and final_review.
-limitations: B1 covers finite verifier witnesses. Dev seeds change generated inputs for a single trained adapter. Fixed suites have one set of observations. These workloads require the public
-  vLLM image for matched numerical evaluation.
+- name: Antigravity
+  model: Gemini 4 Neon
+notes: >-
+  Pilot SMPO r1 (558 pairs, checkpoint-70) lifted Screen v2 B1 from 0.688 to 0.786 and
+  dev-hard from 0.458 to 0.503 while improving all three B6 slices, but included 24 NYPL-linked
+  pairs now withheld from public release. Honest negatives reported in writeup: 2xH200 Halo
+  online GRPO (RL-ONLINE s303) lifted in-dist proxy 0.861->0.934 and 100% exec but failed the
+  OOD gate (Screen v2 0.786->0.745, statutes 0.977->0.942); Ministral-3-8B failed to beat base
+  0.401 on Screen v2 across five post-training methods. TODO-FINAL ROUND3-META confirms final
+  NYPL-free teacher-pool SMPO checkpoint, SHA-256, matched 3-seed scores, runtime, and evidence
+  paths; team lead sets trajectories, writeup, X post, and final_review: true.
+limitations: >-
+  C1 execution verifies agreement on finite sampled witnesses rather than formal program
+  equivalence. B1 balances changed and unchanged pairs and does not estimate real production
+  reopening rates. Dev seeds resample synthetic inputs for one trained checkpoint; fixed suites
+  provide one greedy observation per arm. Matched base/tuned evaluation requires the pinned
+  public vLLM 0.32.0 Halo image on one GPU backend.
 extra:
   model: "meta-models/Muse-Glimmer-30B"
   model_revision: "1297fd7dfeac4598948a5d15886968435c81c2b7"

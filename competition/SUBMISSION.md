@@ -1,45 +1,65 @@
 # Submission
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Track: `ft-mistral`
+- Model: `mistralai/Ministral-3-8B-Instruct-2512-BF16` (`fb3313d27dd71163eb24636a1845883489b542f2`)
+- Best-use tracks: `modal`, `nebius`, `openrouter`, `firecrawl`, `baseten`, `white-circle` (**TODO-FINAL** confirm final partner list)
+- Team lead: @shrreku
+- Branch of the public fork that holds the final code: **TODO-FINAL** confirm `sub/ft-mistral`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+PolicyForge compiles each version of an amended written policy once into an executable restricted-Python `decide(case)` rule without seeing evaluation cases, then executes both versions in our deterministic C1 sandbox on paired changed and unchanged records (B1). On `Ministral-3-8B-Instruct-2512-BF16`, we diagnose and fix silent prompt truncation caused by Ministral-3's 543-token native default system prompt (`max_prompt_length=1792`, pinned clock template SHA-256 `1c48364ea8a88e63ef1646dce9489966bae88cc03f1958212af90c27d225b3bc`), target language-tower-only rank-64 LoRA projections, and train with length-normalized Halo SMPO over NYPL-free, open-weight C1-verified surgical-repair pairs (`0` overlap across 12 eval anchor suites). Pre-registered selection rules and claim-status tags are frozen in `docs/writeup/preregistered-gates.md`.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Arm 2 seed 303 at checkpoint-64 improved report-only MIT PolicyCompiler case accuracy from 10.95% to 42.29% across 79 policies and 201 cases. ALLOW recall rose from 0.84% to 33.61%. Three-seed dev rose from 0.531 to 0.767, screen-v2 from 0.394 to 0.413, and real-statutes from 0.610 to 0.654. Three-seed dev-hard fell from 0.206 to 0.194. An independent repeat at training seed 101 missed the dev and screen-v2 gates (0.313 and 0.245), while real-statutes improved to 0.725. The PolicyCompiler gain is from seed 303. TODO-FINAL records the locked candidate and evidence.
 
 ## How to reproduce
 
-```bash
-# the one command from run.command in submission.yaml
+Use `public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0` on 1× L40S / RTX 6000 PRO / H100 GPU from a clean submission checkout. `submission_eval.py` stages weights once anonymously (`token=False`) and forces all evaluation subprocesses **100% offline** (`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, API keys scrubbed, `--no-prefix-caching` enabled by default).
+
+### Judge CLI (Halo Submission Template Compliant — Single Command per Arm, 3 Seeds)
+
+```sh
+# Score Base model (3 fresh seeds + external PolicyCompiler/DeonticBench, offline eval subprocesses):
+python competition/policyforge/scripts/submission_eval.py eval \
+  --root /tmp/policyforge-ft-mistral --arm base \
+  --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
+  --seed 303 --seed 101 --seed 202 --suite all
+
+# Score Tuned adapter (same command with --arm tuned + --adapter):
+python competition/policyforge/scripts/submission_eval.py eval \
+  --root /tmp/policyforge-ft-mistral --arm tuned \
+  --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
+  --adapter /path/to/policyforge-ministral-3-8b-lora \
+  --seed 303 --seed 101 --seed 202 --suite all
+
+# PolicyCompiler-only (fixed 201-case external set, no fresh seeds):
+python competition/policyforge/scripts/submission_eval.py eval \
+  --root /tmp/policyforge-ft-mistral --arm tuned --suite policycompiler
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+### Short smoke (`run.command`, 24 dev amendments at seed 303)
+
+```sh
+sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f "$script" ]; then script=/tmp/policyforge-ft-mistral/evaluator/scripts/submission_eval.py; fi; exec python "$script" smoke --root /tmp/policyforge-ft-mistral --arm tuned "$@"' policyforge
+```
+
+Append `--fixture` for a 60-second CPU dry-run with zero network and zero GPU.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- White Circle Halo SMPO trainer and Ministral-3 model support (`https://github.com/whitecircle/halo`).
+- `mistralai/Ministral-3-8B-Instruct-2512-BF16@fb3313d27dd71163eb24636a1845883489b542f2`.
+- Licensed policy sources: U.S. eCFR (`US-PD`), Federal Register (`US-PD`), Catala examples (`Apache-2.0`), OPA Gatekeeper Library (`Apache-2.0`), facts-only Maine/Phoenix web derivatives (NYPL withheld).
+- Offline evaluation & firewall benchmarks (never trained on): MIT PolicyCompiler, DeonticBench (CC BY 4.0), and B6 (`google/IFEval`, `openai/gsm8k`, `TIGER-Lab/MMLU-Pro`).
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+C1 verification checks finite sampled witnesses rather than formal program equivalence. Five earlier Ministral post-training runs (sigmoid DPO, RFT-SFT, off-policy teacher SMPO, SDPO with `-23` GSM8K, and LoRA-scale souping) failed our pre-registered gates and are documented alongside our gains. Matched numerical evaluation requires `enable_prefix_caching=False` and the pinned chat template date (`2026-12-05`).
 
 ## Acknowledgment
-
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
 - Rules read and accepted by: @shrreku, 2026-12-03

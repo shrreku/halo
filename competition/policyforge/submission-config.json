@@ -1,0 +1,19 @@
+{
+  "track": "ft-mistral",
+  "base": {
+    "repo": "mistralai/Ministral-3-8B-Instruct-2512-BF16",
+    "revision": "fb3313d27dd71163eb24636a1845883489b542f2"
+  },
+  "adapter": {
+    "repo": "TODO-FINAL Mistral lead supplies selected public SMPO adapter",
+    "revision": "TODO-FINAL release lead supplies adapter revision",
+    "sha256": "e475b86f38f45380443bb24d8f50d92fc9316cace54b506991699cfa6600749f"
+  },
+  "training": {
+    "repo": "TODO-FINAL release lead supplies PF-RealWorld Hub dataset ID",
+    "revision": "TODO-FINAL release lead supplies PF-RealWorld Hub revision",
+    "file": "ministral-arm2-pairs.jsonl",
+    "sha256": "0fdf85c7bd35fe77996de1ec9b62e43d0da6ac251e07bae5f93eb285a37c2619"
+  },
+  "template_sha256": "66590f46d498dc5bfdfd9f77cab01f056c018769c7c54e3a38bb7e5c310503b0"
+}

@@ -1,0 +1,62 @@
+# SDPO in Halo on Muse Glimmer 30B: offline privileged-context self-distillation
+# (scripts/training/distillation/self_distill.py) on a language-model LoRA, sized for 1x H200 (141 GB).
+# reference_kl_coef stays 0: self_distill.py loads any reference through load_frozen_reference_model, a second full
+# bf16 copy (~60 GB) even under PEFT, which would not leave room for activations next to the 60 GB policy.
+model_name_or_path: meta-models/Muse-Glimmer-30B
+model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+use_liger_kernel: false               # the family's Liger spec fuses only the loss until a GPU row checks the rest
+# The hub template stamps the render date into its default system block; Halo's copy renders alike on any day.
+chat_template: competition/policyforge/recipes/muse-glimmer-chat-template-pinned.jinja
+force_chat_template: true
+# Byte-matched: every assistant segment opens with it; the model then writes " to=user<|message|>" and ends at <|eot|>.
+assistant_message_template: "<|start|>assistant"
+train_on_completions_only: true
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+# The language model's seven projections only (a name list also hits the vision tower and attention gates).
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(original_attention\.)?(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# Bucket-relative on HF Jobs (pass --dataset data/sdpo/muse-glimmer-30b-train.jsonl); a hub ID in the public rerun.
+# Rows: messages (conversation), answer (C1 counterexample feedback), solution (verified rule), passed (0/1).
+dataset: data/sdpo/muse-glimmer-30b-train.jsonl
+conversation_field: messages
+sdpg_answer_field: answer
+privileged_solution_field: solution
+sdpg_hint_template: "\n[Feedback on an earlier attempt]\n{answer}\n[Verified reference program]\n{solution}\nSolve the original policy compilation task cleanly. Do NOT mention this feedback.\n"
+sdpg_loss: jensen_shannon
+confidence_field: passed
+confidence_weight_opd: false
+opd_exclude_eos: true
+reference_kl_coef: 0.0
+# Student and hinted-teacher logits are projected a chunk at a time, never as whole [tokens, vocab] planes.
+use_chunked_distillation_loss: true
+max_length: 4608
+remove_unused_columns: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 1
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 42
+data_seed: 42
+
+save_strategy: epoch
+save_only_model: true
+eval_strategy: "no"
+# HF Jobs and Modal override this with runs/<run-id>/checkpoints.
+output_dir: checkpoints/muse-glimmer-30b-self-distill-lora
+logging_steps: 5
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

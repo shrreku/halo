@@ -1,0 +1,114 @@
+source = "https://www.seattle.gov/construction-and-inspections/permits/how-much-will-your-permit-cost"
+
+[[policies]]
+edit_kind = "relax"
+structures = ["progressive_rounding", "composed_fees", "scoped_exceptions", "precedence_override"]
+note = "Field-only discount moves from review to review plus issue, but the supplement stays full and the discount gains a floor."
+fields = [
+ {name="valuation", type="int", unit="dollars", description="Whole-dollar declared value of the work, nonnegative."},
+ {name="field_only", type="bool", description="Project qualifies for field-only inspection."},
+ {name="historic", type="bool", description="Work is on a protected historic structure."},
+ {name="resubmission", type="bool", description="This is a plan resubmission."},
+]
+policy = '''
+Permit counter / What to collect
+
+Compute a review charge of $50 plus $1.25 per started $1,000 on the first $20,000 of project value. Above $20,000 add 80 cents per started $1,000 of the excess. The partly used last increment in each band is billed in full. A new application also has a $32 issuance charge. Resubmissions do not pay issuance.
+
+Field inspection replaces desk review on field-only jobs, except on historic structures. @edit@
+
+A historic job also requires a $15 preservation supplement after the above steps. For all cases, return the total charge in cents.
+'''
+old_clause = "For qualifying jobs halve the review charge, dropping a half cent, and then add any issuance charge."
+new_clause = "For qualifying jobs combine review and any issuance charge, halve the combined charge, drop a half cent, then enforce a $34 minimum."
+strata = ["ordinary","boundary","scope","exception","priority","coverage","boundary","ordinary"]
+witnesses = [
+ [0,true,false,false,5700,4100],
+ [1,true,false,false,5762,4162],
+ [1001,true,false,false,5825,4225],
+ [20000,true,false,false,6950,5350],
+ [20001,true,false,false,6990,5390],
+ [21001,true,false,false,7030,5430],
+ [0,true,false,true,2500,3400],
+ [10001,true,false,true,3187,3400],
+ [0,false,false,false,8200,8200],
+ [1,true,true,false,9825,9825],
+ [1001,false,false,false,8450,8450],
+ [20000,true,true,false,12200,12200],
+ [20001,false,true,false,12280,12280],
+ [21001,false,false,false,10860,10860],
+ [20000,true,false,true,3750,3750],
+ [10001,false,false,true,6375,6375],
+]
+old_code = "review // 2 + issuance"
+new_code = "max(3400, (review + issuance) // 2)"
+program = '''
+def decide(case):
+    value = case["valuation"]
+    review = 5000 + 125 * ((min(value, 20000) + 999) // 1000)
+    review = review + 80 * ((max(value - 20000, 0) + 999) // 1000)
+    issuance = 0 if case["resubmission"] else 3200
+    if case["historic"]:
+        return review + issuance + 1500
+    if case["field_only"]:
+        return @edit@
+    return review + issuance
+'''
+
+[[policies]]
+edit_kind = "override"
+structures = ["ordered_rules", "scoped_exceptions", "precedence_override", "defaults"]
+note = "Emergency stabilization changes the hold route but only without a stop order, and the structural escalation still applies."
+outputs = ["stop","zoning","field","engineer","standard"]
+fields = [
+ {name="emergency", type="bool", description="Work is limited to emergency stabilization."},
+ {name="stop_order", type="bool", description="An active stop-work order covers the parcel."},
+ {name="zoning_hold", type="bool", description="Parcel is pending zoning clearance."},
+ {name="load_bearing", type="bool", description="Work affects a load-bearing element."},
+ {name="height_cm", type="int", unit="centimeters", description="Maximum height of the proposed repair in centimeters."},
+ {name="field_eligible", type="bool", description="Job meets field review criteria apart from this routing policy."},
+]
+policy = '''
+Routing slip | Alterations
+
+Read the rows from top to bottom. Do not assign a second queue once a row applies.
+
+- Active stop-work order: stop.
+- Zoning hold: zoning, @edit@
+- Load-bearing work or a repair higher than three metres: engineer.
+- Field-eligible work: field.
+- In all other cases: standard.
+'''
+old_clause = "including emergency stabilization."
+new_clause = "except that emergency stabilization skips this row and continues through the rest of the slip."
+strata = ["priority","scope","boundary","exception","ordinary","ordinary","coverage","boundary"]
+witnesses = [
+ [true,false,true,true,299,true,"zoning","engineer"],
+ [true,false,true,false,301,true,"zoning","engineer"],
+ [true,false,true,false,300,true,"zoning","field"],
+ [true,false,true,false,299,false,"zoning","standard"],
+ [true,false,true,true,300,false,"zoning","engineer"],
+ [true,false,true,false,10,true,"zoning","field"],
+ [true,false,true,false,301,false,"zoning","engineer"],
+ [true,false,true,false,300,false,"zoning","standard"],
+ [true,true,true,true,299,true,"stop","stop"],
+ [false,false,true,false,301,true,"zoning","zoning"],
+ [true,false,false,false,300,true,"field","field"],
+ [false,false,true,false,299,false,"zoning","zoning"],
+ [true,true,true,true,300,false,"stop","stop"],
+ [false,false,false,false,10,true,"field","field"],
+ [false,false,false,false,301,false,"engineer","engineer"],
+ [false,false,false,false,300,false,"standard","standard"],
+]
+old_code = 'case["zoning_hold"]'
+new_code = 'case["zoning_hold"] and not case["emergency"]'
+program = '''
+def decide(case):
+    if case["stop_order"]:
+        return "stop"
+    if @edit@:
+        return "zoning"
+    if case["load_bearing"] or case["height_cm"] > 300:
+        return "engineer"
+    return "field" if case["field_eligible"] else "standard"
+'''

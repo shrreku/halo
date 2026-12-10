@@ -1,0 +1,121 @@
+source = "https://dor.wa.gov/taxes-rates/property-tax/property-tax-exemptions-and-deferrals/property-tax-exemption-senior-citizens-and-people-disabilities"
+
+[[policies]]
+edit_kind = "relax"
+structures = ["ordered_rules", "scoped_exceptions", "precedence_override", "defaults", "date_windows"]
+note = "A disaster displacement counts as occupancy only for applicants who lived there as their primary home before displacement."
+outputs = ["deny","review","grant","future_only"]
+fields = [
+  {name="owner", type="bool", description="Applicant owned the home on the qualifying date."},
+  {name="occupied", type="bool", description="Home was the applicant's primary residence on that date."},
+  {name="displaced", type="bool", description="Applicant was temporarily displaced from their primary home by a declared disaster on that date."},
+  {name="age", type="int", unit="years", description="Age on the qualifying date in completed years."},
+  {name="disability", type="bool", description="Disability certification is on file."},
+  {name="income", type="int", unit="dollars", description="Countable annual income in whole dollars."},
+  {name="filed_day", type="int", description="Filing day relative to the current-year deadline. Deadline is day zero."},
+]
+policy = '''
+Assessor bulletin / Residence relief
+
+a. Reject any claim where the home was outside the applicant's ownership or failed the occupancy test. @edit@
+b. The applicant must have reached age 65 or have a certified disability. Once that requirement is met, refer any applicant with income above $50,000 to manual review if they have the disability certification. Deny every other over-limit claim.
+c. Among remaining claims, grant relief in the current cycle if filed by day zero. On days 1 through 30, keep the claim for the next cycle only. Reject all later filings. Use deny, review, grant or future_only, respectively.
+'''
+old_clause = "For occupancy, the home had to be their primary residence on the qualifying date."
+new_clause = "Treat a temporary declared-disaster displacement from the applicant's primary home as occupancy on the qualifying date, even when the occupancy flag itself is false."
+strata = ["ordinary","exception","boundary","scope","boundary","priority","coverage","exception"]
+witnesses = [
+ [true,false,true,65,false,50000,0,"deny","grant"],
+ [true,false,true,40,true,50000,1,"deny","future_only"],
+ [true,false,true,77,false,50000,30,"deny","future_only"],
+ [true,false,true,64,true,50001,31,"deny","review"],
+ [true,false,true,65,false,49000,-4,"deny","grant"],
+ [true,false,true,85,true,90000,-2,"deny","review"],
+ [true,false,true,90,false,10000,13,"deny","future_only"],
+ [true,false,true,63,true,49800,0,"deny","grant"],
+ [false,false,true,65,false,50000,0,"deny","deny"],
+ [true,false,false,40,true,50000,1,"deny","deny"],
+ [true,false,true,77,false,50000,31,"deny","deny"],
+ [true,true,true,64,true,50001,31,"review","review"],
+ [true,false,true,64,false,49000,-4,"deny","deny"],
+ [true,false,true,85,false,90000,-2,"deny","deny"],
+ [true,true,false,90,false,10000,13,"future_only","future_only"],
+ [true,true,false,63,true,49800,0,"grant","grant"],
+]
+old_code = 'case["occupied"]'
+new_code = 'case["occupied"] or case["displaced"]'
+program = '''
+def decide(case):
+    occupied = @edit@
+    if not case["owner"] or not occupied:
+        return "deny"
+    if case["age"] < 65 and not case["disability"]:
+        return "deny"
+    if case["income"] > 50000:
+        return "review" if case["disability"] else "deny"
+    day = case["filed_day"]
+    if day <= 0:
+        return "grant"
+    if day <= 30:
+        return "future_only"
+    return "deny"
+'''
+
+[[policies]]
+edit_kind = "boundary"
+structures = ["date_windows", "scoped_exceptions", "precedence_override", "defaults"]
+note = "The new deadline anchors to the later qualifying notice date only for owners with timely appeal."
+outputs = ["refund","revalue_only","closed","refer"]
+fields = [
+  {name="due_day", type="int", description="Original bill due day on the office's day-number clock."},
+  {name="notice_day", type="int", description="Reassessment notice day on the same clock; may be before original due day."},
+  {name="request_day", type="int", description="Claim receipt day on the same clock, on or after both bill and notice days."},
+  {name="timely_appeal", type="bool", description="A reassessment appeal was filed within its own deadline."},
+  {name="paid", type="bool", description="Original bill was paid."},
+  {name="correction", type="bool", description="Office has established a corrected assessment."},
+  {name="ownership_dispute", type="bool", description="The applicant's title is disputed."},
+]
+policy = '''
+Correction claims / Desk card
+
+An unresolved title dispute goes to the assessor for referral before applying this card. Close a claim without a corrected assessment.
+
+For claims still open, a refund requires a paid bill and receipt of the claim no later than 180 calendar days after the refund clock starts. Receipt on the last day counts. @edit@
+
+If the refund test fails, correct the assessed value only if there is a timely appeal. Close all remaining claims.
+'''
+old_clause = "Start the refund clock on the original due day."
+new_clause = "Start the refund clock on the original due day, unless there is a timely appeal and the reassessment notice is later. In that event start it on the notice day."
+strata = ["boundary","ordinary","scope","exception","boundary","coverage","priority","exception"]
+witnesses = [
+ [0,10,190,true,true,true,false,"revalue_only","refund"],
+ [10,41,191,true,true,true,false,"revalue_only","refund"],
+ [-30,5,175,true,true,true,false,"revalue_only","refund"],
+ [50,99,279,true,true,true,false,"revalue_only","refund"],
+ [0,1,181,true,true,true,false,"revalue_only","refund"],
+ [0,250,250,true,true,true,false,"revalue_only","refund"],
+ [200,400,579,true,true,true,false,"revalue_only","refund"],
+ [20,300,333,true,true,true,false,"revalue_only","refund"],
+ [0,10,191,true,true,true,false,"revalue_only","revalue_only"],
+ [10,41,190,false,true,true,false,"refund","refund"],
+ [-30,5,175,false,true,true,false,"closed","closed"],
+ [50,99,279,true,false,true,false,"revalue_only","revalue_only"],
+ [0,-1,181,true,true,true,false,"revalue_only","revalue_only"],
+ [0,250,250,true,true,false,false,"closed","closed"],
+ [200,400,579,true,true,true,true,"refer","refer"],
+ [20,300,333,false,false,true,false,"closed","closed"],
+]
+old_code = 'case["due_day"]'
+new_code = 'max(case["due_day"], case["notice_day"]) if appeal else case["due_day"]'
+program = '''
+def decide(case):
+    if case["ownership_dispute"]:
+        return "refer"
+    if not case["correction"]:
+        return "closed"
+    appeal = case["timely_appeal"]
+    anchor = @edit@
+    if case["paid"] and case["request_day"] - anchor <= 180:
+        return "refund"
+    return "revalue_only" if appeal else "closed"
+'''

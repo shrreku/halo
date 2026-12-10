@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_prefix_caching and args.engine != "vllm":
         parser.error("--no-prefix-caching requires vLLM")
     if (args.screen_v2 and args.split == "final") or (args.screen_v2_only and args.split != "dev"):
-        parser.error("screen-v2 is development only")
+        parser.error("--screen-v2 is dev only")
     if args.screen_v2_only and (args.adjudicated or args.rewritten_dev):
         parser.error("--screen-v2-only excludes --adjudicated and --rewritten-dev")
     if args.screen_v2 and args.rewritten_dev_only:

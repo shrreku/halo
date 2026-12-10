@@ -419,15 +419,18 @@ class TransformersBackend(_LocalChat):
             weights = PeftModel.from_pretrained(weights, str(adapter), local_files_only=True, token=False)
         self.weights = weights.to(self.device).eval()
 
-    def generate(self, prompts: list[str]) -> list[str]:
+    def generate(self, prompts: list[str], *, temperature: float = 0, seed: int = 0) -> list[str]:
         batch = self.tokenizer.pad(
             [{"input_ids": self._encode(prompt)} for prompt in prompts],
             padding=True, return_attention_mask=True, return_tensors="pt",
         ).to(self.device)
+        sampling = {"temperature": temperature, "top_k": 0, "top_p": 1.0} if temperature else {}
+        if sampling:
+            self.torch.manual_seed(seed)
         with self.torch.inference_mode():
             generated = self.weights.generate(
-                **batch, do_sample=False, num_beams=1, max_new_tokens=LOCAL_MAX_NEW_TOKENS,
-                pad_token_id=self.tokenizer.pad_token_id,
+                **batch, do_sample=bool(sampling), num_beams=1, max_new_tokens=LOCAL_MAX_NEW_TOKENS,
+                pad_token_id=self.tokenizer.pad_token_id, **sampling,
             )
         new_tokens = generated[:, batch["input_ids"].shape[1]:]
         eos = self.weights.generation_config.eos_token_id
@@ -442,7 +445,8 @@ class TransformersBackend(_LocalChat):
 class VLLMBackend(_LocalChat):
     engine = "vllm"
 
-    def __init__(self, model: Path, adapter: Path | None, *, enforce_eager: bool = True):
+    def __init__(self, model: Path, adapter: Path | None, *, enforce_eager: bool = True,
+                 enable_prefix_caching: bool | None = None):
         family = _model_family(model)
         self.ministral_composite = family == "ministral3_composite"
         self.muse_glimmer = family == "muse_glimmer"
@@ -453,6 +457,8 @@ class VLLMBackend(_LocalChat):
 
         parameters = inspect.signature(vllm.LLM).parameters
         options = {"enforce_eager": enforce_eager}
+        if enable_prefix_caching is not None:
+            options["enable_prefix_caching"] = enable_prefix_caching
         if "generation_config" in parameters or (
                 any(param.kind is inspect.Parameter.VAR_KEYWORD for param in parameters.values())
                 and hasattr(vllm, "EngineArgs")
@@ -480,18 +486,22 @@ class VLLMBackend(_LocalChat):
 
             self.tokenizer = AutoTokenizer.from_pretrained(str(model), local_files_only=True, token=False)
         _ensure_chat_template(self.tokenizer, model)
-        self.params = vllm.SamplingParams(temperature=0, max_tokens=LOCAL_MAX_NEW_TOKENS)
+        self.sampling_params = vllm.SamplingParams
+        self.params = self.sampling_params(temperature=0, max_tokens=LOCAL_MAX_NEW_TOKENS)
 
-    def generate(self, prompts: list[str]) -> list[str]:
+    def generate(self, prompts: list[str], *, temperature: float = 0, seed: int = 0) -> list[str]:
         requests = [{"prompt_token_ids": self._encode(prompt)} for prompt in prompts]
-        results = self.weights.generate(requests, self.params, lora_request=self.lora_request, use_tqdm=False)
+        params = self.params if not temperature else self.sampling_params(
+            temperature=temperature, seed=seed, max_tokens=LOCAL_MAX_NEW_TOKENS,
+        )
+        results = self.weights.generate(requests, params, lora_request=self.lora_request, use_tqdm=False)
         outputs = [result.outputs[0] for result in results]
         self.replies_at_token_limit += sum(len(result.token_ids) >= LOCAL_MAX_NEW_TOKENS for result in outputs)
         return [result.text for result in outputs]
 
 
 def load_local_backend(model: str, adapter: Path | None, engine: str, *, expect_template_sha: str | None = None,
-                       enforce_eager: bool = True):
+                       enforce_eager: bool = True, enable_prefix_caching: bool | None = None):
     """Use staged weights and optionally require the base's exact or rendered compatibility SHA."""
     _offline_environment()
     model_path = _local_model_path(model)
@@ -503,6 +513,8 @@ def load_local_backend(model: str, adapter: Path | None, engine: str, *, expect_
         if not (adapter / "adapter_model.safetensors").is_file():
             raise ValueError("--adapter must contain adapter_model.safetensors")
     options = {"enforce_eager": enforce_eager} if engine == "vllm" else {}
+    if engine == "vllm" and enable_prefix_caching is not None:
+        options["enable_prefix_caching"] = enable_prefix_caching
     backend = {"transformers": TransformersBackend, "vllm": VLLMBackend}[engine](model_path, adapter, **options)
     try:
         fingerprint = backend._template_fingerprint(model_path)

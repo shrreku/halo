@@ -247,7 +247,8 @@ def amendment_texts(amendment: Amendment) -> list[str]:
 
 
 def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (101, 202, 303),
-                  count: int = 120, *, extra_anchors: dict[str, list[str]] | None = None) -> Firewall:
+                  count: int = 120, *, extra_anchors: dict[str, list[str]] | None = None,
+                  include_fresh_ecfr: bool = True) -> Firewall:
     """Collect eval anchors locally. No anchor text is used in a provider request."""
     from policyforge.eval.compile import compiler_prompt
     from policyforge.eval.screen_v2 import load_screen_v2
@@ -284,6 +285,13 @@ def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (10
         anchors[split].extend(text for amendment in amendments for text in amendment_texts(amendment))
     dataset = load_stage(benchmark_path)
     anchors["policycompiler"] = [row["policy_text"] for row in dataset["policies"]]
+    fresh_ecfr_path = root / "data/fresh-dec2026/amendments.jsonl"
+    if include_fresh_ecfr and fresh_ecfr_path.is_file():
+        fresh_amendments = [Amendment.from_dict(row) for row in read_jsonl(fresh_ecfr_path)]
+        blocked_families.update(amendment.family for amendment in fresh_amendments)
+        anchors["fresh-dec2026"] = [
+            text for amendment in fresh_amendments for text in amendment_texts(amendment)
+        ]
     if extra_anchors:
         if anchors.keys() & extra_anchors.keys():
             raise ValueError("additional anchors cannot replace canonical evaluation anchors")

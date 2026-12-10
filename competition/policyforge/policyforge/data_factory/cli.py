@@ -487,12 +487,13 @@ def _eval(args) -> dict:
         _offline_environment()
         backend = load_local_backend(args.model, args.adapter, args.engine,
                                      expect_template_sha=args.expect_template_sha)
-        generate = partial(_replies, backend)
+        batch_size = getattr(args, "batch_size", LOCAL_BATCH_SIZE)
+        generate = partial(_replies, backend, batch_size=batch_size)
         config.update(method="local_checkpoint", model=args.model,
                       resolved_model_path=getattr(backend, "model_path", None),
                       adapter=str(args.adapter.resolve()) if args.adapter else None,
                       generation={"engine": backend.engine, "do_sample": False,
-                                  "max_new_tokens": LOCAL_MAX_NEW_TOKENS, "batch_size": LOCAL_BATCH_SIZE,
+                                  "max_new_tokens": LOCAL_MAX_NEW_TOKENS, "batch_size": batch_size,
                                   "enable_thinking": False}, **backend.template_fingerprint)
         if args.adapter:
             with (args.adapter / "adapter_model.safetensors").open("rb") as weights:
@@ -570,6 +571,7 @@ def main(argv=None) -> int:
     evaluate.add_argument("--expect-template-sha", help="template SHA-256 from the matched base run")
     evaluate.add_argument("--expect-source-metrics-sha256",
                           help="trusted source metrics SHA-256 recorded separately, required with --replies")
+    evaluate.add_argument("--batch-size", type=int, default=LOCAL_BATCH_SIZE, help="local prompts per batch (1..64)")
     for command in (real, eu, repair, evaluate):
         command.add_argument("--out", type=Path, required=True)
         command.add_argument("--benchmark", type=Path,
@@ -591,6 +593,8 @@ def main(argv=None) -> int:
                 raise ValueError("--expect-source-metrics-sha256 requires --replies")
             if (args.adapter or args.expect_template_sha) and not args.model:
                 raise ValueError("--adapter and --expect-template-sha require --model")
+            if not 1 <= args.batch_size <= 64:
+                raise ValueError("--batch-size must be in [1, 64]")
             if args.out.resolve().is_relative_to(args.benchmark.resolve()):
                 raise ValueError("benchmark assets and outputs require separate directories")
         with _locked(args.out):

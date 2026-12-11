@@ -63,6 +63,7 @@ CHILD_ENV_ALLOWLIST: tuple[str, ...] = (
     "TMPDIR",
     "TERM",
     "GOOGLE_APPLICATION_CREDENTIALS",
+    "COLAB_CLI_REQUEST_TIMEOUT",
 )
 
 REQUIRED_ADC_SCOPES: frozenset[str] = frozenset(
@@ -351,6 +352,7 @@ def _build_child_env(
         val = base.get(key)
         if val is not None:
             child_env[key] = val
+    child_env.setdefault("COLAB_CLI_REQUEST_TIMEOUT", "180")
     if extra:
         for key, val in extra.items():
             child_env[key] = str(val)

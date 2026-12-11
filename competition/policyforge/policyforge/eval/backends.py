@@ -561,6 +561,32 @@ class TransformersBackend(_LocalChat):
         )
 
 
+def _load_generation_stop_token_ids(model: Path) -> list[int]:
+    """Read multi-EOS stop_token_ids from checkpoint generation_config.json.
+
+    When VLLMBackend passes `generation_config="vllm"`, vLLM ignores checkpoint
+    `generation_config.json` and drops secondary EOS tokens (such as Gemma-4's
+    `<turn|>` id 106 in `[1, 106, 50]`), causing greedy replies to run to max_tokens.
+    """
+    cfg_path = model / "generation_config.json"
+    if not cfg_path.is_file():
+        return []
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    eos = cfg.get("eos_token_id")
+    if isinstance(eos, int) and not isinstance(eos, bool):
+        return [eos]
+    if isinstance(eos, (list, tuple)):
+        ids: list[int] = []
+        for item in eos:
+            if isinstance(item, int) and not isinstance(item, bool) and item not in ids:
+                ids.append(item)
+        return ids
+    return []
+
+
 class VLLMBackend(_LocalChat):
     engine = "vllm"
 
@@ -631,14 +657,16 @@ class VLLMBackend(_LocalChat):
         if self.nemotron_h:
             _configure_nemotron_pad_token(self.tokenizer)
         self.sampling_params = vllm.SamplingParams
-        extra = {"skip_special_tokens": False} if self.gpt_oss else {}
-        self.params = self.sampling_params(temperature=0, max_tokens=self.max_new_tokens, **extra)
+        self._stop_token_ids = _load_generation_stop_token_ids(model)
+        self._sampling_extra: dict = {"skip_special_tokens": False} if self.gpt_oss else {}
+        if len(self._stop_token_ids) > 1 or (self.gemma4 and self._stop_token_ids):
+            self._sampling_extra["stop_token_ids"] = list(self._stop_token_ids)
+        self.params = self.sampling_params(temperature=0, max_tokens=self.max_new_tokens, **self._sampling_extra)
 
     def generate(self, prompts: list[str], *, temperature: float = 0, seed: int = 0) -> list[str]:
         requests = [{"prompt_token_ids": self._encode(prompt)} for prompt in prompts]
-        extra = {"skip_special_tokens": False} if self.gpt_oss else {}
         params = self.params if not temperature else self.sampling_params(
-            temperature=temperature, seed=seed, max_tokens=self.max_new_tokens, **extra,
+            temperature=temperature, seed=seed, max_tokens=self.max_new_tokens, **self._sampling_extra,
         )
         results = self.weights.generate(requests, params, lora_request=self.lora_request, use_tqdm=False)
         outputs = [result.outputs[0] for result in results]

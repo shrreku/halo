@@ -1,0 +1,57 @@
+# Common Study Ladder — E2 Surgical SMPO (scripts/training/preference/smpo.py)
+# Family 2/7: ft-mistral (mistralai/Ministral-3-8B-Instruct-2512-BF16)
+# Matched 1-to-1 with recipes/common_study/ft-mistral-ministral3-8b-e1-sft.yaml.
+# Eval note: export merged BF16 via scripts/export_merged_bf16.py before running --engine vllm.
+model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
+model_revision: fb3313d27dd71163eb24636a1845883489b542f2
+bf16: true
+use_liger_kernel: false
+chat_template: competition/policyforge/recipes/ministral3-chat-template-pinned.jinja
+force_chat_template: true
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+dataset: data/common-study/smpo_pairs.jsonl
+beta: 1.0
+target_margin: 0.4
+initial_margin: 0.2
+use_margin_schedule: true
+loss_type: smooth_lower_bound
+chosen_sft_ratio: 1.0
+disable_dropout: true
+padding_free: false
+max_length: 2560
+max_prompt_length: 1536
+max_completion_length: 1024
+remove_unused_columns: false
+
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 2
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+save_strategy: epoch
+save_only_model: true
+eval_strategy: "no"
+output_dir: checkpoints/common-study/ft-mistral-ministral3-8b-e2-smpo
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

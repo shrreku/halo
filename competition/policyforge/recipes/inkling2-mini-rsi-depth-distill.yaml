@@ -1,0 +1,88 @@
+# PolicyForge-RSI v2-B (H11): recurrent depth-to-shallow consolidation on thinkingmachines/Inkling-2-Mini with Halo
+# 1.3.0 offline privileged-context self-distillation (scripts/training/distillation/self_distill.py).
+# Inkling-2-Mini loops decoder layers 6-17 three times (48 layer calls). Rows come from
+# policyforge/rsi/depth_consolidation.py: tasks a 3-pass teacher solves and a 2-pass student fails under C1. The
+# student sees the amendment prompt. The teacher is the same weights plus a hint: the student's exact C1
+# counterexamples ({answer}) and the 3-pass C1-verified program ({solution}). Its full-vocab JSD supervises the response.
+# The 2-pass student: Halo 1.3.0 has no recipe key for the loop count, so the launcher materializes a local release
+# snapshot whose config.json patches text_config.loop_config.num_passes: 2 (depth_consolidation.write_shallow_student_snapshot)
+# and passes --model_name_or_path=<local_2pass_snapshot> (Halo requires --key=value overrides).
+# Every other setting matches recipes/inkling2-mini-smpo-lora.yaml.
+# Targeted at 1x H200 (141 GB, halo:hopper-1.3.0) or 1x B200 (180 GB, halo:blackwell-1.3.0), pending a 5-step smoke.
+# Launch (torchrun required when use_grouped_gemm: true; ALWAYS override --model_name_or_path to the 2-pass snapshot):
+#   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+#   torchrun --nproc_per_node=1 scripts/training/distillation/self_distill.py \
+#     competition/policyforge/recipes/inkling2-mini-rsi-depth-distill.yaml \
+#     --model_name_or_path=models/inkling2-mini-2pass \
+#     --dataset=data/rsi/inkling2-mini-depth-consolidation-sdpo.jsonl \
+#     --output_dir=checkpoints/inkling2-mini-rsi-depth-distill
+
+# --- Model (placeholder path for the local 2-pass snapshot built by write_shallow_student_snapshot) ---
+model_name_or_path: models/inkling2-mini-2pass
+pad_token: "<|endoftext|>"   # release tokenizer ships no pad/eos token
+moe_balancing: none           # routed experts are frozen under attention LoRA
+bf16: true
+use_liger_kernel: true
+
+# --- Parallelism (1 GPU, EP=1: from_pretrained dequantizes NVFP4/MXFP8 experts to ~49 GiB BF16) ---
+expert_parallel_size: 1
+use_grouped_gemm: true
+frozen_quantized_experts: false
+
+# --- LoRA (r=16, alpha=32 on text tower attention linears only, transformers 5.24 tree) ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+# --- Dataset (runtime path under data/, overridden by the launcher's --dataset) ---
+# Rows: messages (prompt + student reply), answer (C1 counterexamples), solution (3-pass verified program), passed.
+dataset: data/rsi/inkling2-mini-depth-consolidation-sdpo.jsonl
+conversation_field: messages
+assistant_message_template: "<|message_model|>"   # the release chat template opens each assistant turn with it
+train_on_completions_only: true
+remove_unused_columns: false
+
+# --- Self-distillation objective ---
+sdpg_answer_field: answer
+privileged_solution_field: solution
+sdpg_hint_template: "\n[C1 counterexamples from a shallower attempt]\n{answer}\n[Verified program from deeper reasoning]\n{solution}\nSolve the original policy compilation task cleanly. Do NOT mention this feedback.\n"
+sdpg_loss: jensen_shannon
+# passed=0.0 rows (the 2-pass failure) carry OPD only; passed=1.0 rows (3-pass verified, both_pass anchors) add SFT.
+confidence_field: passed
+confidence_weight_opd: false
+opd_exclude_eos: true
+use_chunked_distillation_loss: true
+# No frozen reference: a second BF16 copy costs ~49 GiB more; both_pass anchors carry retention instead.
+reference_kl_coef: 0.0
+max_length: 3072              # prompt + hint (counterexamples, program) + reply; packing/padding_free are refused
+
+# --- Training & Memory Budget ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true         # MoE models run reentrant GC in Halo 1.3.0
+num_train_epochs: 2
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+# --- Checkpointing & Logging ---
+save_strategy: epoch
+save_only_model: true
+save_total_limit: 2
+eval_strategy: "no"
+output_dir: checkpoints/inkling2-mini-rsi-depth-distill
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: false

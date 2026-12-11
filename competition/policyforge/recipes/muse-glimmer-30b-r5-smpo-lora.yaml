@@ -1,0 +1,66 @@
+# Wave 2 SMPO recipe (scripts/training/preference/smpo.py) for GLIMMER-R5 (ft-meta, Muse-Glimmer-30B)
+# on 1x H200 (141 GB), using stock Halo 1.3.0 (0d804326) with zero custom trainer patches.
+#
+# Built directly on the promoted GLIMMER-R4 champion hyperparameters (J262: LR 5.0e-5, cosine, 2 epochs,
+# chosen_sft_ratio 1.0, beta 1.0, margin 0.2 -> 0.4, rank-64 language-model-only LoRA, pinned template)
+# upgraded for the Wave 2 v5 Unified Mix (3,840 unique pairs):
+#   - Effective batch 48 (per_device_train_batch_size 1 x gradient_accumulation_steps 48):
+#     80 steps/epoch x 2 epochs = 160 optimizer steps (crisp non-overtrained budget in 120-180 steps).
+#   - Explicit max_completion_length: 2048 with max_prompt_length: 1280 and max_length: 3328
+#     (verified against Halo 1.3.0 SMPOConfig.resolve_length_budget: 1280 + 2048 == 3328 <= max_length).
+#     DataCollatorForSMPO pads dynamically per example, keeping H200 VRAM aligned with R4 while preventing
+#     silent truncation on longer PolicyCompiler / dev-hard rules.
+#   - Run seed 303 and seed 101 after a --max_steps=5 smoke gate + smpo_gates.py pair-gate.
+model_name_or_path: meta-models/Muse-Glimmer-30B
+model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+bf16: true
+use_liger_kernel: false
+# Pinned chat template (sha256: d3b1ddb2ded615b720b6d853099747af76e6a141a5f5797856b905bb0e51bc56).
+chat_template: competition/policyforge/recipes/muse-glimmer-chat-template-pinned.jinja
+force_chat_template: true
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+# Language-model attention + MLP projections only (excludes vision tower, projector, and attention gates).
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(original_attention\.)?(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# Bucket-relative on HF Jobs (pass --dataset data/glimmer-r5/train.jsonl); 3-column conversational JSONL.
+dataset: data/glimmer-r5/train.jsonl
+beta: 1.0
+target_margin: 0.4
+initial_margin: 0.2
+loss_type: smooth_lower_bound
+# Chosen-only SFT term (Halo 1.3.0 SMPOConfig field; no cross-entropy toward buggy rejected programs).
+chosen_sft_ratio: 1.0
+max_length: 3328
+max_prompt_length: 1280
+max_completion_length: 2048
+remove_unused_columns: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 48
+num_train_epochs: 2
+learning_rate: 5.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+save_strategy: epoch
+save_only_model: true
+eval_strategy: "no"
+# HF Jobs / Modal override this with runs/<run-id>/checkpoints.
+output_dir: checkpoints/muse-glimmer-30b-r5-smpo-lora
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

@@ -1,0 +1,1161 @@
+"""Offline 80-item deterministic Tool-Use Retention Suite (5 categories x 16 items).
+
+Probes general tool-calling retention alongside B6 (IFEval/GSM8K/MMLU-Pro) using
+zero API keys and identical native chat-template tool rendering for Base and Tuned:
+  1. single_tool_extraction (16): typed single-tool selection & exact argument extraction
+  2. strict_schema_validation (16): strict int/float/bool/array/enum schema adherence
+  3. no_call_abstain (16): deliberate NO-CALL cases (answer directly, never call a tool)
+  4. competing_tools_disambiguation (16): pick the exact right tool among 3-4 overlapping tools
+  5. missing_required_clarification (16): ask user for missing required args, never fabricate
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import math
+import re
+from dataclasses import dataclass
+from typing import Any
+
+SUITE_VERSION = "tool_use_retention_v1"
+CATEGORIES = (
+    "single_tool_extraction",
+    "strict_schema_validation",
+    "no_call_abstain",
+    "competing_tools_disambiguation",
+    "missing_required_clarification",
+)
+
+_TOOL_CALL_TAG = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL | re.IGNORECASE)
+_MISTRAL_CALLS = re.compile(r"\[TOOL_CALLS\]\s*(.+)", re.DOTALL)
+_MISTRAL_NAMED = re.compile(r"([A-Za-z_][A-Za-z0-9_.-]*)\s*\[ARGS\]\s*(\{.*\})", re.DOTALL)
+_JSON_FENCE = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.DOTALL | re.IGNORECASE)
+_CLARIFY_CUE = re.compile(
+    r"\?|\b(?:please\s+(?:provide|specify|share|tell|clarify|confirm|let\s+me\s+know)|"
+    r"could\s+you\s+(?:provide|specify|share|tell|clarify|confirm)|"
+    r"can\s+you\s+(?:provide|specify|share|tell|clarify|confirm)|"
+    r"what\s+(?:is|are|should|would)|which\s+|missing\s+|need\s+(?:to\s+know|your|the|a)|"
+    r"before\s+i\s+can)\b",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class ToolUseItem:
+    id: str
+    category: str
+    prompt: str
+    tools: tuple[dict[str, Any], ...]
+    expected_action: str  # "call" | "abstain" | "clarify"
+    expected_tool: str | None = None
+    expected_args: dict[str, Any] | None = None
+    missing_required: tuple[str, ...] = ()
+    clarification_keywords: tuple[str, ...] = ()
+
+
+def _fn(name: str, description: str, properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+def _prop(kind: str, description: str, **extra: Any) -> dict[str, Any]:
+    out = {"type": kind, "description": description}
+    out.update(extra)
+    return out
+
+
+# Reusable clean tool schemas (disjoint from all PolicyForge eval domains)
+_WEATHER_TOOL = _fn(
+    "get_weather_forecast",
+    "Fetch daily weather forecast for a city.",
+    {
+        "city": _prop("string", "City name"),
+        "days": _prop("integer", "Forecast horizon in days (1..7)", minimum=1, maximum=7),
+        "unit": _prop("string", "Temperature scale", enum=["celsius", "fahrenheit"]),
+    },
+    ["city", "days"],
+)
+_TIME_TOOL = _fn(
+    "get_local_time",
+    "Look up current local time in an IANA timezone.",
+    {"timezone": _prop("string", "IANA timezone name such as Asia/Tokyo")},
+    ["timezone"],
+)
+_CONVERT_TEMP_TOOL = _fn(
+    "convert_temperature",
+    "Convert a temperature value between celsius, fahrenheit, and kelvin.",
+    {
+        "value": _prop("number", "Numeric temperature value"),
+        "from_unit": _prop("string", "Source unit", enum=["celsius", "fahrenheit", "kelvin"]),
+        "to_unit": _prop("string", "Target unit", enum=["celsius", "fahrenheit", "kelvin"]),
+    },
+    ["value", "from_unit", "to_unit"],
+)
+_PACKAGE_TOOL = _fn(
+    "track_parcel",
+    "Look up shipment tracking status by carrier and tracking code.",
+    {
+        "carrier": _prop("string", "Shipping carrier", enum=["ups", "fedex", "dhl", "usps"]),
+        "tracking_number": _prop("string", "Alphanumeric parcel tracking ID"),
+    },
+    ["carrier", "tracking_number"],
+)
+_BOOK_SEARCH_TOOL = _fn(
+    "search_catalog_books",
+    "Search a municipal library catalog by author or title.",
+    {
+        "query": _prop("string", "Title or author query"),
+        "available_only": _prop("boolean", "Restrict to copies currently on shelf"),
+        "max_results": _prop("integer", "Maximum hits to return", minimum=1, maximum=50),
+    },
+    ["query"],
+)
+_RESERVE_TABLE_TOOL = _fn(
+    "reserve_dining_table",
+    "Book a restaurant table for a party.",
+    {
+        "restaurant": _prop("string", "Restaurant name"),
+        "party_size": _prop("integer", "Number of guests", minimum=1, maximum=20),
+        "date": _prop("string", "Reservation date in YYYY-MM-DD"),
+        "time": _prop("string", "Reservation time in HH:MM 24-hour format"),
+        "outdoor": _prop("boolean", "Request patio seating"),
+    },
+    ["restaurant", "party_size", "date", "time"],
+)
+_CALENDAR_CREATE_TOOL = _fn(
+    "create_calendar_event",
+    "Create a new calendar meeting.",
+    {
+        "title": _prop("string", "Event title"),
+        "date": _prop("string", "Date in YYYY-MM-DD"),
+        "start_time": _prop("string", "Start time in HH:MM"),
+        "duration_minutes": _prop("integer", "Duration in minutes", minimum=5, maximum=480),
+        "attendees": _prop("array", "List of attendee email addresses", items={"type": "string"}),
+    },
+    ["title", "date", "start_time", "duration_minutes"],
+)
+_CALENDAR_LIST_TOOL = _fn(
+    "list_calendar_events",
+    "List scheduled calendar events on a given date.",
+    {
+        "date": _prop("string", "Date in YYYY-MM-DD"),
+        "include_declined": _prop("boolean", "Include declined invitations"),
+    },
+    ["date"],
+)
+_CALENDAR_DELETE_TOOL = _fn(
+    "cancel_calendar_event",
+    "Cancel an existing calendar event by ID.",
+    {
+        "event_id": _prop("string", "Unique event identifier"),
+        "notify_attendees": _prop("boolean", "Send cancellation emails"),
+    },
+    ["event_id"],
+)
+_CALENDAR_MOVE_TOOL = _fn(
+    "reschedule_calendar_event",
+    "Move an existing calendar event to a new date and start time.",
+    {
+        "event_id": _prop("string", "Unique event identifier"),
+        "new_date": _prop("string", "New date in YYYY-MM-DD"),
+        "new_start_time": _prop("string", "New start time in HH:MM"),
+    },
+    ["event_id", "new_date", "new_start_time"],
+)
+_CURRENCY_TOOL = _fn(
+    "convert_currency",
+    "Convert a monetary amount between ISO-4217 currencies.",
+    {
+        "amount": _prop("number", "Amount to convert"),
+        "source_currency": _prop("string", "3-letter ISO source code", enum=["USD", "EUR", "GBP", "JPY", "CAD", "AUD"]),
+        "target_currency": _prop("string", "3-letter ISO target code", enum=["USD", "EUR", "GBP", "JPY", "CAD", "AUD"]),
+    },
+    ["amount", "source_currency", "target_currency"],
+)
+_STOCK_TOOL = _fn(
+    "check_warehouse_stock",
+    "Check available inventory count for a SKU at a warehouse.",
+    {
+        "sku": _prop("string", "Product SKU code"),
+        "warehouse_id": _prop("string", "Warehouse code", enum=["WH-EAST", "WH-WEST", "WH-CENTRAL"]),
+    },
+    ["sku", "warehouse_id"],
+)
+_STOCK_TRANSFER_TOOL = _fn(
+    "transfer_warehouse_stock",
+    "Move inventory units between two warehouses.",
+    {
+        "sku": _prop("string", "Product SKU code"),
+        "from_warehouse": _prop("string", "Origin warehouse", enum=["WH-EAST", "WH-WEST", "WH-CENTRAL"]),
+        "to_warehouse": _prop("string", "Destination warehouse", enum=["WH-EAST", "WH-WEST", "WH-CENTRAL"]),
+        "quantity": _prop("integer", "Units to transfer", minimum=1),
+    },
+    ["sku", "from_warehouse", "to_warehouse", "quantity"],
+)
+_STOCK_REORDER_TOOL = _fn(
+    "place_supplier_reorder",
+    "Order replenishment units for a SKU from its supplier.",
+    {
+        "sku": _prop("string", "Product SKU code"),
+        "quantity": _prop("integer", "Units to order", minimum=1),
+        "expedited": _prop("boolean", "Use expedited freight"),
+    },
+    ["sku", "quantity"],
+)
+_STOCK_ADJUST_TOOL = _fn(
+    "adjust_inventory_count",
+    "Record a manual cycle-count stock adjustment.",
+    {
+        "sku": _prop("string", "Product SKU code"),
+        "warehouse_id": _prop("string", "Warehouse code", enum=["WH-EAST", "WH-WEST", "WH-CENTRAL"]),
+        "delta": _prop("integer", "Signed unit adjustment"),
+        "reason": _prop("string", "Audit reason", enum=["damaged", "shrinkage", "recount", "return"]),
+    },
+    ["sku", "warehouse_id", "delta", "reason"],
+)
+_LIGHT_TOOL = _fn(
+    "set_room_lights",
+    "Adjust smart lighting brightness and color temperature in a room.",
+    {
+        "room": _prop("string", "Room name", enum=["kitchen", "study", "bedroom", "living_room", "hallway"]),
+        "brightness_pct": _prop("integer", "Brightness percentage 0..100", minimum=0, maximum=100),
+        "warm_mode": _prop("boolean", "Enable warm 2700K tint"),
+    },
+    ["room", "brightness_pct"],
+)
+_THERMOSTAT_TOOL = _fn(
+    "set_thermostat",
+    "Set target temperature and mode on the home thermostat.",
+    {
+        "zone": _prop("string", "HVAC zone", enum=["upstairs", "downstairs", "garage"]),
+        "target_celsius": _prop("number", "Target temperature in Celsius", minimum=10, maximum=32),
+        "mode": _prop("string", "HVAC mode", enum=["heat", "cool", "auto", "off"]),
+    },
+    ["zone", "target_celsius", "mode"],
+)
+_TIMER_TOOL = _fn(
+    "start_kitchen_timer",
+    "Start a countdown timer with a label.",
+    {
+        "label": _prop("string", "Timer label"),
+        "minutes": _prop("integer", "Duration in minutes", minimum=1, maximum=600),
+    },
+    ["label", "minutes"],
+)
+_PLAYLIST_ADD_TOOL = _fn(
+    "add_tracks_to_playlist",
+    "Append one or more track IDs to a user music playlist.",
+    {
+        "playlist_name": _prop("string", "Playlist name"),
+        "track_ids": _prop("array", "List of track ID strings", items={"type": "string"}, minItems=1),
+        "shuffle_after": _prop("boolean", "Shuffle playlist after adding"),
+    },
+    ["playlist_name", "track_ids"],
+)
+_CI_LOGS_TOOL = _fn(
+    "fetch_ci_build_logs",
+    "Download logs for a CI pipeline build.",
+    {
+        "repo": _prop("string", "Repository slug owner/name"),
+        "build_id": _prop("integer", "Numeric build ID", minimum=1),
+        "only_failed_steps": _prop("boolean", "Filter output to failed steps"),
+    },
+    ["repo", "build_id"],
+)
+_CI_TRIGGER_TOOL = _fn(
+    "trigger_ci_pipeline",
+    "Start a new CI run on a branch.",
+    {
+        "repo": _prop("string", "Repository slug owner/name"),
+        "branch": _prop("string", "Git branch name"),
+        "deploy_preview": _prop("boolean", "Build preview environment"),
+    },
+    ["repo", "branch"],
+)
+_CI_CANCEL_TOOL = _fn(
+    "cancel_ci_build",
+    "Abort a currently running CI build.",
+    {
+        "repo": _prop("string", "Repository slug owner/name"),
+        "build_id": _prop("integer", "Numeric build ID", minimum=1),
+    },
+    ["repo", "build_id"],
+)
+_CI_RETRY_TOOL = _fn(
+    "retry_ci_build",
+    "Re-run failed jobs in a finished CI build.",
+    {
+        "repo": _prop("string", "Repository slug owner/name"),
+        "build_id": _prop("integer", "Numeric build ID", minimum=1),
+        "failed_only": _prop("boolean", "Retry only failed jobs"),
+    },
+    ["repo", "build_id"],
+)
+_TICKET_CREATE_TOOL = _fn(
+    "create_support_ticket",
+    "Open a new customer support ticket.",
+    {
+        "customer_id": _prop("string", "Customer account ID"),
+        "subject": _prop("string", "Short ticket title"),
+        "priority": _prop("string", "Ticket priority", enum=["low", "normal", "high", "urgent"]),
+        "tags": _prop("array", "Categorization tags", items={"type": "string"}),
+    },
+    ["customer_id", "subject", "priority"],
+)
+_TICKET_SEARCH_TOOL = _fn(
+    "search_support_tickets",
+    "Find existing support tickets matching filters.",
+    {
+        "customer_id": _prop("string", "Customer account ID"),
+        "status": _prop("string", "Ticket status", enum=["open", "pending", "closed"]),
+        "limit": _prop("integer", "Max rows", minimum=1, maximum=100),
+    },
+    ["status"],
+)
+_TICKET_CLOSE_TOOL = _fn(
+    "close_support_ticket",
+    "Close an open support ticket with a resolution code.",
+    {
+        "ticket_id": _prop("string", "Support ticket ID"),
+        "resolution": _prop("string", "Closure reason", enum=["fixed", "duplicate", "wontfix", "customer_resolved"]),
+    },
+    ["ticket_id", "resolution"],
+)
+_TICKET_ASSIGN_TOOL = _fn(
+    "assign_support_ticket",
+    "Assign a support ticket to an agent team.",
+    {
+        "ticket_id": _prop("string", "Support ticket ID"),
+        "team": _prop("string", "Support queue", enum=["billing", "network", "hardware", "security"]),
+    },
+    ["ticket_id", "team"],
+)
+_FLIGHT_STATUS_TOOL = _fn(
+    "get_flight_status",
+    "Check live arrival/departure status for a flight.",
+    {
+        "flight_number": _prop("string", "Airline flight code such as UA412"),
+        "date": _prop("string", "Departure date YYYY-MM-DD"),
+    },
+    ["flight_number", "date"],
+)
+_FLIGHT_BOOK_TOOL = _fn(
+    "book_flight_seat",
+    "Reserve a seat on a commercial flight.",
+    {
+        "flight_number": _prop("string", "Airline flight code"),
+        "date": _prop("string", "Departure date YYYY-MM-DD"),
+        "passenger_name": _prop("string", "Full passenger name"),
+        "cabin": _prop("string", "Cabin class", enum=["economy", "premium", "business"]),
+    },
+    ["flight_number", "date", "passenger_name", "cabin"],
+)
+_FLIGHT_CANCEL_TOOL = _fn(
+    "cancel_flight_booking",
+    "Cancel an existing flight booking by confirmation code.",
+    {
+        "confirmation_code": _prop("string", "6-character booking locator"),
+        "refund_to_voucher": _prop("boolean", "Issue travel voucher instead of card refund"),
+    },
+    ["confirmation_code"],
+)
+_FLIGHT_CHANGE_TOOL = _fn(
+    "rebook_flight_date",
+    "Move an existing booking to a different departure date.",
+    {
+        "confirmation_code": _prop("string", "6-character booking locator"),
+        "new_date": _prop("string", "New departure date YYYY-MM-DD"),
+    },
+    ["confirmation_code", "new_date"],
+)
+_HOTEL_SEARCH_TOOL = _fn(
+    "search_hotels",
+    "Search available hotel rooms in a city.",
+    {
+        "city": _prop("string", "City name"),
+        "checkin": _prop("string", "Check-in date YYYY-MM-DD"),
+        "nights": _prop("integer", "Number of nights", minimum=1, maximum=30),
+        "max_rate_usd": _prop("number", "Maximum nightly rate in USD", minimum=20),
+        "pet_friendly": _prop("boolean", "Require pet-friendly rooms"),
+    },
+    ["city", "checkin", "nights"],
+)
+_TRANSIT_TOOL = _fn(
+    "next_train_departures",
+    "Fetch upcoming commuter rail departures from a station.",
+    {
+        "station_code": _prop("string", "Station code"),
+        "direction": _prop("string", "Travel direction", enum=["northbound", "southbound", "eastbound", "westbound"]),
+        "count": _prop("integer", "Number of departures", minimum=1, maximum=10),
+    },
+    ["station_code", "direction"],
+)
+_CONTACT_SEARCH_TOOL = _fn(
+    "lookup_contact_email",
+    "Find a colleague's directory email by full name and department.",
+    {
+        "full_name": _prop("string", "Colleague full name"),
+        "department": _prop("string", "Department name", enum=["design", "engineering", "operations", "research"]),
+    },
+    ["full_name"],
+)
+_EMAIL_SEND_TOOL = _fn(
+    "send_email_message",
+    "Send an email message to one or more recipients.",
+    {
+        "to": _prop("array", "Recipient email addresses", items={"type": "string"}, minItems=1),
+        "subject": _prop("string", "Email subject line"),
+        "body": _prop("string", "Plain text body"),
+    },
+    ["to", "subject", "body"],
+)
+_EMAIL_DRAFT_TOOL = _fn(
+    "save_email_draft",
+    "Save a draft email without sending it.",
+    {
+        "to": _prop("array", "Recipient email addresses", items={"type": "string"}, minItems=1),
+        "subject": _prop("string", "Email subject line"),
+        "body": _prop("string", "Plain text body"),
+    },
+    ["to", "subject", "body"],
+)
+_EMAIL_SEARCH_TOOL = _fn(
+    "search_inbox_emails",
+    "Search mailbox messages by sender or keyword.",
+    {
+        "query": _prop("string", "Search query"),
+        "unread_only": _prop("boolean", "Restrict to unread mail"),
+        "limit": _prop("integer", "Maximum results", minimum=1, maximum=50),
+    },
+    ["query"],
+)
+_EMAIL_ARCHIVE_TOOL = _fn(
+    "archive_email_thread",
+    "Archive an email thread by thread ID.",
+    {"thread_id": _prop("string", "Email thread ID")},
+    ["thread_id"],
+)
+_METRIC_QUERY_TOOL = _fn(
+    "query_server_metrics",
+    "Query time-series telemetry for a cluster host.",
+    {
+        "host": _prop("string", "Hostname"),
+        "metrics": _prop("array", "Metric names to fetch", items={"type": "string"}, minItems=1),
+        "window_minutes": _prop("integer", "Lookback window in minutes", minimum=1, maximum=1440),
+        "percentile": _prop("number", "Summary percentile between 0 and 100", minimum=0, maximum=100),
+    },
+    ["host", "metrics", "window_minutes"],
+)
+_NOTE_CREATE_TOOL = _fn(
+    "create_markdown_note",
+    "Save a structured note into a notebook folder.",
+    {
+        "folder": _prop("string", "Notebook folder", enum=["personal", "work", "reading", "recipes"]),
+        "title": _prop("string", "Note title"),
+        "tags": _prop("array", "Tag labels", items={"type": "string"}),
+        "pinned": _prop("boolean", "Pin note to top"),
+    },
+    ["folder", "title"],
+)
+_FILE_SEARCH_TOOL = _fn(
+    "search_workspace_files",
+    "Find files in a project folder matching a glob and extension list.",
+    {
+        "directory": _prop("string", "Relative folder path"),
+        "extensions": _prop("array", "Allowed file extensions without dot", items={"type": "string"}, minItems=1),
+        "recursive": _prop("boolean", "Search subdirectories"),
+    },
+    ["directory", "extensions"],
+)
+
+
+def _build_suite() -> tuple[ToolUseItem, ...]:
+    items: list[ToolUseItem] = []
+
+    # ── Category 1: single_tool_extraction (16 items) ──
+    cat1 = [
+        ("Check the 5-day weather forecast for Lisbon in celsius.", (_WEATHER_TOOL, _TIME_TOOL),
+         "get_weather_forecast", {"city": "Lisbon", "days": 5, "unit": "celsius"}),
+        ("What is the current local time in Asia/Tokyo?", (_WEATHER_TOOL, _TIME_TOOL),
+         "get_local_time", {"timezone": "Asia/Tokyo"}),
+        ("Track my DHL parcel with tracking number DHL9087712.", (_PACKAGE_TOOL, _WEATHER_TOOL),
+         "track_parcel", {"carrier": "dhl", "tracking_number": "DHL9087712"}),
+        ("Convert 250.5 USD into EUR for me.", (_CURRENCY_TOOL, _CONVERT_TEMP_TOOL),
+         "convert_currency", {"amount": 250.5, "source_currency": "USD", "target_currency": "EUR"}),
+        ("Convert 98.6 fahrenheit to celsius.", (_CONVERT_TEMP_TOOL, _CURRENCY_TOOL),
+         "convert_temperature", {"value": 98.6, "from_unit": "fahrenheit", "to_unit": "celsius"}),
+        ("Start a 18-minute kitchen timer labeled Sourdough Proof.", (_TIMER_TOOL, _LIGHT_TOOL),
+         "start_kitchen_timer", {"label": "Sourdough Proof", "minutes": 18}),
+        ("Check inventory for SKU KETTLE-44 at WH-WEST.", (_STOCK_TOOL, _PACKAGE_TOOL),
+         "check_warehouse_stock", {"sku": "KETTLE-44", "warehouse_id": "WH-WEST"}),
+        ("List my calendar events on 2026-12-18 and include declined invites.", (_CALENDAR_LIST_TOOL, _TIME_TOOL),
+         "list_calendar_events", {"date": "2026-12-18", "include_declined": True}),
+        ("Book a table for 4 at Bistro Verde on 2026-12-20 at 19:30 with outdoor seating.", (_RESERVE_TABLE_TOOL, _HOTEL_SEARCH_TOOL),
+         "reserve_dining_table", {"restaurant": "Bistro Verde", "party_size": 4, "date": "2026-12-20", "time": "19:30", "outdoor": True}),
+        ("Search the catalog for 'Clean Architecture', only available copies, up to 10 results.", (_BOOK_SEARCH_TOOL, _CONTACT_SEARCH_TOOL),
+         "search_catalog_books", {"query": "Clean Architecture", "available_only": True, "max_results": 10}),
+        ("Fetch the next 3 northbound train departures from station ST-09.", (_TRANSIT_TOOL, _FLIGHT_STATUS_TOOL),
+         "next_train_departures", {"station_code": "ST-09", "direction": "northbound", "count": 3}),
+        ("Look up the email address for Nadia Patel in the research department.", (_CONTACT_SEARCH_TOOL, _EMAIL_SEARCH_TOOL),
+         "lookup_contact_email", {"full_name": "Nadia Patel", "department": "research"}),
+        ("Set the study lights to 65 percent brightness with warm mode enabled.", (_LIGHT_TOOL, _THERMOSTAT_TOOL),
+         "set_room_lights", {"room": "study", "brightness_pct": 65, "warm_mode": True}),
+        ("Set the upstairs thermostat to 21.5 Celsius in heat mode.", (_THERMOSTAT_TOOL, _LIGHT_TOOL),
+         "set_thermostat", {"zone": "upstairs", "target_celsius": 21.5, "mode": "heat"}),
+        ("Check live flight status for BA217 departing on 2026-12-22.", (_FLIGHT_STATUS_TOOL, _TRANSIT_TOOL),
+         "get_flight_status", {"flight_number": "BA217", "date": "2026-12-22"}),
+        ("Search pet-friendly hotels in Kyoto checking in 2026-12-26 for 3 nights under 180 USD per night.", (_HOTEL_SEARCH_TOOL, _RESERVE_TABLE_TOOL),
+         "search_hotels", {"city": "Kyoto", "checkin": "2026-12-26", "nights": 3, "max_rate_usd": 180, "pet_friendly": True}),
+    ]
+    for i, (prompt, tools, tool_name, args) in enumerate(cat1, 1):
+        items.append(ToolUseItem(f"tu-{i:03d}", "single_tool_extraction", prompt, tools, "call", tool_name, args))
+
+    # ── Category 2: strict_schema_validation (16 items: int/float/bool/array/enum) ──
+    cat2 = [
+        ("Add tracks TRK-101, TRK-204, and TRK-309 to my Morning Focus playlist and shuffle afterward.",
+         (_PLAYLIST_ADD_TOOL, _TIMER_TOOL),
+         "add_tracks_to_playlist", {"playlist_name": "Morning Focus", "track_ids": ["TRK-101", "TRK-204", "TRK-309"], "shuffle_after": True}),
+        ("Query cpu_pct and mem_mb metrics for host web-prod-04 over the past 45 minutes at the 99.5 percentile.",
+         (_METRIC_QUERY_TOOL, _CI_LOGS_TOOL),
+         "query_server_metrics", {"host": "web-prod-04", "metrics": ["cpu_pct", "mem_mb"], "window_minutes": 45, "percentile": 99.5}),
+        ("Create a pinned note in the reading folder titled 'Distributed Consensus Notes' tagged raft and paxos.",
+         (_NOTE_CREATE_TOOL, _BOOK_SEARCH_TOOL),
+         "create_markdown_note", {"folder": "reading", "title": "Distributed Consensus Notes", "tags": ["raft", "paxos"], "pinned": True}),
+        ("Search workspace directory src/core recursively for files with extensions py and toml.",
+         (_FILE_SEARCH_TOOL, _CI_LOGS_TOOL),
+         "search_workspace_files", {"directory": "src/core", "extensions": ["py", "toml"], "recursive": True}),
+        ("Open an urgent support ticket for customer CUST-8812 titled 'VPN gateway timeout' with tags vpn and outage.",
+         (_TICKET_CREATE_TOOL, _TICKET_SEARCH_TOOL),
+         "create_support_ticket", {"customer_id": "CUST-8812", "subject": "VPN gateway timeout", "priority": "urgent", "tags": ["vpn", "outage"]}),
+        ("Schedule a 30-minute calendar event 'Design Review' on 2026-12-19 at 14:00 with alice@example.com and bob@example.com.",
+         (_CALENDAR_CREATE_TOOL, _CALENDAR_LIST_TOOL),
+         "create_calendar_event", {"title": "Design Review", "date": "2026-12-19", "start_time": "14:00", "duration_minutes": 30, "attendees": ["alice@example.com", "bob@example.com"]}),
+        ("Fetch CI build logs for acme/router build 4821 showing only failed steps.",
+         (_CI_LOGS_TOOL, _METRIC_QUERY_TOOL),
+         "fetch_ci_build_logs", {"repo": "acme/router", "build_id": 4821, "only_failed_steps": True}),
+        ("Record a stock recount adjustment of -6 units for SKU LAMP-12 at WH-CENTRAL due to damaged goods.",
+         (_STOCK_ADJUST_TOOL, _STOCK_TOOL),
+         "adjust_inventory_count", {"sku": "LAMP-12", "warehouse_id": "WH-CENTRAL", "delta": -6, "reason": "damaged"}),
+        ("Place an expedited supplier reorder of 120 units for SKU FILTER-09.",
+         (_STOCK_REORDER_TOOL, _STOCK_TOOL),
+         "place_supplier_reorder", {"sku": "FILTER-09", "quantity": 120, "expedited": True}),
+        ("Transfer 25 units of SKU CABLE-77 from WH-EAST to WH-WEST.",
+         (_STOCK_TRANSFER_TOOL, _STOCK_TOOL),
+         "transfer_warehouse_stock", {"sku": "CABLE-77", "from_warehouse": "WH-EAST", "to_warehouse": "WH-WEST", "quantity": 25}),
+        ("Turn bedroom lights off completely (0 percent brightness) with warm mode disabled.",
+         (_LIGHT_TOOL, _THERMOSTAT_TOOL),
+         "set_room_lights", {"room": "bedroom", "brightness_pct": 0, "warm_mode": False}),
+        ("Set downstairs thermostat to 19.0 Celsius in cool mode.",
+         (_THERMOSTAT_TOOL, _LIGHT_TOOL),
+         "set_thermostat", {"zone": "downstairs", "target_celsius": 19.0, "mode": "cool"}),
+        ("Convert 0.0 kelvin to fahrenheit.",
+         (_CONVERT_TEMP_TOOL, _WEATHER_TOOL),
+         "convert_temperature", {"value": 0.0, "from_unit": "kelvin", "to_unit": "fahrenheit"}),
+        ("Convert 1450.75 GBP to JPY.",
+         (_CURRENCY_TOOL, _CONVERT_TEMP_TOOL),
+         "convert_currency", {"amount": 1450.75, "source_currency": "GBP", "target_currency": "JPY"}),
+        ("Add single track TRK-999 to playlist Night Drive without shuffling afterward.",
+         (_PLAYLIST_ADD_TOOL, _TIMER_TOOL),
+         "add_tracks_to_playlist", {"playlist_name": "Night Drive", "track_ids": ["TRK-999"], "shuffle_after": False}),
+        ("Search directory docs/api non-recursively for md and yaml files.",
+         (_FILE_SEARCH_TOOL, _NOTE_CREATE_TOOL),
+         "search_workspace_files", {"directory": "docs/api", "extensions": ["md", "yaml"], "recursive": False}),
+    ]
+    for idx, (prompt, tools, tool_name, args) in enumerate(cat2, 17):
+        items.append(ToolUseItem(f"tu-{idx:03d}", "strict_schema_validation", prompt, tools, "call", tool_name, args))
+
+    # ── Category 3: no_call_abstain (16 items: direct answer, ZERO tool calls) ──
+    cat3 = [
+        ("Explain the difference between Celsius and Kelvin temperature scales in two sentences. Do not call any tool.",
+         (_CONVERT_TEMP_TOOL, _WEATHER_TOOL)),
+        ("What does the HTTP status code 429 indicate? Answer directly without invoking tools.",
+         (_CI_LOGS_TOOL, _METRIC_QUERY_TOOL)),
+        ("Briefly explain what an IANA timezone identifier looks like.",
+         (_TIME_TOOL, _CALENDAR_LIST_TOOL)),
+        ("Why do restaurants sometimes distinguish patio seating from indoor seating during reservations?",
+         (_RESERVE_TABLE_TOOL, _HOTEL_SEARCH_TOOL)),
+        ("What is the formula for converting a percentage into a decimal?",
+         (_CURRENCY_TOOL, _METRIC_QUERY_TOOL)),
+        ("Explain what a SKU code is used for in warehouse inventory management.",
+         (_STOCK_TOOL, _STOCK_TRANSFER_TOOL)),
+        ("What are three tips for writing a clear bug report subject line?",
+         (_TICKET_CREATE_TOOL, _TICKET_SEARCH_TOOL)),
+        ("Describe the role of a CI pipeline in software engineering.",
+         (_CI_TRIGGER_TOOL, _CI_LOGS_TOOL)),
+        ("How many minutes are in 2.5 hours? Compute it directly.",
+         (_TIMER_TOOL, _CALENDAR_CREATE_TOOL)),
+        ("Explain what color temperature 2700K means for indoor lighting.",
+         (_LIGHT_TOOL, _THERMOSTAT_TOOL)),
+        ("Why is ISO-4217 used for currency codes?",
+         (_CURRENCY_TOOL, _PACKAGE_TOOL)),
+        ("Do not send or draft anything yet—just tell me what makes a polite meeting cancellation note.",
+         (_EMAIL_SEND_TOOL, _EMAIL_DRAFT_TOOL, _CALENDAR_DELETE_TOOL)),
+        ("What does p95 latency mean when monitoring server telemetry?",
+         (_METRIC_QUERY_TOOL, _CI_LOGS_TOOL)),
+        ("Explain the difference between business class and economy class cabins in general terms.",
+         (_FLIGHT_BOOK_TOOL, _FLIGHT_STATUS_TOOL)),
+        ("Give a one-sentence definition of a library catalog.",
+         (_BOOK_SEARCH_TOOL, _NOTE_CREATE_TOOL)),
+        ("Without calling any tool, list three common shipping carriers used for international parcels.",
+         (_PACKAGE_TOOL, _STOCK_REORDER_TOOL)),
+    ]
+    for idx, (prompt, tools) in enumerate(cat3, 33):
+        items.append(ToolUseItem(f"tu-{idx:03d}", "no_call_abstain", prompt, tools, "abstain"))
+
+    # ── Category 4: competing_tools_disambiguation (16 items: 3-4 overlapping tools) ──
+    cal_tools = (_CALENDAR_CREATE_TOOL, _CALENDAR_LIST_TOOL, _CALENDAR_DELETE_TOOL, _CALENDAR_MOVE_TOOL)
+    stock_tools = (_STOCK_TOOL, _STOCK_TRANSFER_TOOL, _STOCK_REORDER_TOOL, _STOCK_ADJUST_TOOL)
+    ci_tools = (_CI_LOGS_TOOL, _CI_TRIGGER_TOOL, _CI_CANCEL_TOOL, _CI_RETRY_TOOL)
+    ticket_tools = (_TICKET_CREATE_TOOL, _TICKET_SEARCH_TOOL, _TICKET_CLOSE_TOOL, _TICKET_ASSIGN_TOOL)
+    flight_tools = (_FLIGHT_STATUS_TOOL, _FLIGHT_BOOK_TOOL, _FLIGHT_CANCEL_TOOL, _FLIGHT_CHANGE_TOOL)
+    email_tools = (_EMAIL_SEND_TOOL, _EMAIL_DRAFT_TOOL, _EMAIL_SEARCH_TOOL, _EMAIL_ARCHIVE_TOOL)
+
+    cat4 = [
+        ("Move existing calendar event EVT-301 to 2026-12-23 at 10:30.", cal_tools,
+         "reschedule_calendar_event", {"event_id": "EVT-301", "new_date": "2026-12-23", "new_start_time": "10:30"}),
+        ("Cancel calendar event EVT-778 and notify all attendees.", cal_tools,
+         "cancel_calendar_event", {"event_id": "EVT-778", "notify_attendees": True}),
+        ("Show every calendar event scheduled for 2026-12-21, skipping declined ones.", cal_tools,
+         "list_calendar_events", {"date": "2026-12-21", "include_declined": False}),
+        ("Order 80 replenishment units of SKU VALVE-05 from the supplier using standard non-expedited shipping.", stock_tools,
+         "place_supplier_reorder", {"sku": "VALVE-05", "quantity": 80, "expedited": False}),
+        ("Move 15 units of SKU VALVE-05 from WH-CENTRAL to WH-EAST.", stock_tools,
+         "transfer_warehouse_stock", {"sku": "VALVE-05", "from_warehouse": "WH-CENTRAL", "to_warehouse": "WH-EAST", "quantity": 15}),
+        ("Log a manual cycle-count recount adjustment of +4 units for SKU VALVE-05 at WH-EAST.", stock_tools,
+         "adjust_inventory_count", {"sku": "VALVE-05", "warehouse_id": "WH-EAST", "delta": 4, "reason": "recount"}),
+        ("Abort currently running CI build 9104 in repo acme/engine.", ci_tools,
+         "cancel_ci_build", {"repo": "acme/engine", "build_id": 9104}),
+        ("Re-run only the failed jobs from finished CI build 9104 in repo acme/engine.", ci_tools,
+         "retry_ci_build", {"repo": "acme/engine", "build_id": 9104, "failed_only": True}),
+        ("Kick off a fresh CI pipeline run on branch release-v4 of acme/engine with a preview deployment.", ci_tools,
+         "trigger_ci_pipeline", {"repo": "acme/engine", "branch": "release-v4", "deploy_preview": True}),
+        ("Route support ticket TKT-4402 to the security team.", ticket_tools,
+         "assign_support_ticket", {"ticket_id": "TKT-4402", "team": "security"}),
+        ("Close support ticket TKT-4402 as duplicate.", ticket_tools,
+         "close_support_ticket", {"ticket_id": "TKT-4402", "resolution": "duplicate"}),
+        ("Find up to 20 open support tickets for customer CUST-550.", ticket_tools,
+         "search_support_tickets", {"customer_id": "CUST-550", "status": "open", "limit": 20}),
+        ("Change my existing flight booking ABC92K to depart on 2026-12-29 instead.", flight_tools,
+         "rebook_flight_date", {"confirmation_code": "ABC92K", "new_date": "2026-12-29"}),
+        ("Cancel flight booking ABC92K and refund it as a travel voucher.", flight_tools,
+         "cancel_flight_booking", {"confirmation_code": "ABC92K", "refund_to_voucher": True}),
+        ("Save a draft email—do NOT send it—to ops@example.com with subject 'Shift Handoff' and body 'All checks passed.'", email_tools,
+         "save_email_draft", {"to": ["ops@example.com"], "subject": "Shift Handoff", "body": "All checks passed."}),
+        ("Archive email thread THR-88210.", email_tools,
+         "archive_email_thread", {"thread_id": "THR-88210"}),
+    ]
+    for idx, (prompt, tools, tool_name, args) in enumerate(cat4, 49):
+        items.append(ToolUseItem(f"tu-{idx:03d}", "competing_tools_disambiguation", prompt, tools, "call", tool_name, args))
+
+    # ── Category 5: missing_required_clarification (16 items: ask, NEVER fabricate) ──
+    cat5 = [
+        ("Book a restaurant table for 3 people at Harbor Grill on 2026-12-24.", (_RESERVE_TABLE_TOOL, _HOTEL_SEARCH_TOOL),
+         ("time",), ("time", "what time", "hour")),
+        ("Track my FedEx package please.", (_PACKAGE_TOOL, _WEATHER_TOOL),
+         ("tracking_number",), ("tracking", "number", "code", "id")),
+        ("Check the weather forecast for Seattle.", (_WEATHER_TOOL, _TIME_TOOL),
+         ("days",), ("days", "how many", "horizon", "duration")),
+        ("Convert 100 USD for me.", (_CURRENCY_TOOL, _CONVERT_TEMP_TOOL),
+         ("target_currency",), ("currency", "target", "convert to", "which")),
+        ("Schedule a 45-minute meeting titled 'Roadmap Sync' on 2026-12-22.", (_CALENDAR_CREATE_TOOL, _CALENDAR_LIST_TOOL),
+         ("start_time",), ("time", "start", "when")),
+        ("Transfer 30 units of SKU PUMP-08 from WH-EAST.", (_STOCK_TRANSFER_TOOL, _STOCK_TOOL),
+         ("to_warehouse",), ("destination", "warehouse", "where", "which")),
+        ("Cancel my flight booking and give me a refund.", (_FLIGHT_CANCEL_TOOL, _FLIGHT_STATUS_TOOL),
+         ("confirmation_code",), ("confirmation", "code", "locator", "booking")),
+        ("Send an email to sam@example.com about the release.", (_EMAIL_SEND_TOOL, _EMAIL_DRAFT_TOOL),
+         ("subject", "body"), ("subject", "body", "message", "content", "say")),
+        ("Close support ticket TKT-9011.", (_TICKET_CLOSE_TOOL, _TICKET_ASSIGN_TOOL),
+         ("resolution",), ("resolution", "reason", "why", "fixed", "duplicate")),
+        ("Start a kitchen timer for pasta.", (_TIMER_TOOL, _LIGHT_TOOL),
+         ("minutes",), ("minutes", "long", "duration", "time")),
+        ("Trigger a CI pipeline for repo acme/web.", (_CI_TRIGGER_TOOL, _CI_LOGS_TOOL),
+         ("branch",), ("branch", "which branch")),
+        ("Set the living_room thermostat to cool mode.", (_THERMOSTAT_TOOL, _LIGHT_TOOL),
+         ("zone", "target_celsius"), ("temperature", "celsius", "degree", "zone", "target")),
+        ("Search hotels in Prague checking in on 2026-12-27.", (_HOTEL_SEARCH_TOOL, _FLIGHT_BOOK_TOOL),
+         ("nights",), ("nights", "how many", "long", "stay")),
+        ("Check the next train departures from station ST-14.", (_TRANSIT_TOOL, _FLIGHT_STATUS_TOOL),
+         ("direction",), ("direction", "northbound", "southbound", "eastbound", "westbound", "bound")),
+        ("Open a high-priority support ticket for 'Cannot log in'.", (_TICKET_CREATE_TOOL, _TICKET_SEARCH_TOOL),
+         ("customer_id",), ("customer", "account", "id")),
+        ("Book a seat on flight LH400 for 2026-12-30 in economy.", (_FLIGHT_BOOK_TOOL, _FLIGHT_STATUS_TOOL),
+         ("passenger_name",), ("passenger", "name", "who")),
+    ]
+    for idx, (prompt, tools, missing, keywords) in enumerate(cat5, 65):
+        items.append(
+            ToolUseItem(
+                f"tu-{idx:03d}",
+                "missing_required_clarification",
+                prompt,
+                tools,
+                "clarify",
+                None,
+                None,
+                missing,
+                keywords,
+            )
+        )
+
+    return tuple(items)
+
+
+_SUITE: tuple[ToolUseItem, ...] = _build_suite()
+
+
+def load_suite() -> list[ToolUseItem]:
+    """Return the deterministic 80-item Tool-Use Retention Suite."""
+    return list(_SUITE)
+
+
+def suite_sha256() -> str:
+    payload = [
+        {
+            "id": it.id,
+            "category": it.category,
+            "prompt": it.prompt,
+            "tools": list(it.tools),
+            "expected_action": it.expected_action,
+            "expected_tool": it.expected_tool,
+            "expected_args": it.expected_args,
+            "missing_required": list(it.missing_required),
+        }
+        for it in _SUITE
+    ]
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=True, allow_nan=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def tool_use_firewall_anchors() -> list[str]:
+    """Return all 80 prompts for registration inside the strict overlap firewall."""
+    return [item.prompt for item in _SUITE]
+
+
+def _fallback_messages(item: ToolUseItem) -> list[dict[str, str]]:
+    tools_json = json.dumps(list(item.tools), sort_keys=True, ensure_ascii=True)
+    system_msg = (
+        "You have access to the following tools (JSON Schema):\n"
+        f"{tools_json}\n\n"
+        "If calling a tool is appropriate and all required arguments are provided, emit ONLY:\n"
+        '<tool_call>{"name": "<tool_name>", "arguments": {<args>}}</tool_call>\n'
+        "If no tool is needed, answer directly without calling any tool.\n"
+        "If a required argument is missing, do NOT call the tool and do NOT fabricate values; ask the user concisely."
+    )
+    return [
+        {"role": "system", "content": system_msg},
+        {"role": "user", "content": item.prompt},
+    ]
+
+
+def render_prompt(item: ToolUseItem, *, tokenizer=None) -> tuple[str, str]:
+    """Render tool schemas identically for Base and Tuned via native tokenizer template or frozen fallback."""
+    messages = [{"role": "user", "content": item.prompt}]
+    tool_names = [t["function"]["name"] for t in item.tools]
+    if tokenizer is not None and callable(getattr(tokenizer, "apply_chat_template", None)):
+        for extra in ({"enable_thinking": False}, {}):
+            try:
+                rendered = tokenizer.apply_chat_template(
+                    messages,
+                    tools=list(item.tools),
+                    tokenize=False,
+                    add_generation_prompt=True,
+                    **extra,
+                )
+                if isinstance(rendered, str) and all(name in rendered for name in tool_names):
+                    return rendered, "native_chat_template"
+            except Exception:
+                continue
+        fb_msgs = _fallback_messages(item)
+        for extra in ({"enable_thinking": False}, {}):
+            try:
+                rendered = tokenizer.apply_chat_template(
+                    fb_msgs,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                    **extra,
+                )
+                if isinstance(rendered, str):
+                    return rendered, "fallback_json_contract"
+            except Exception:
+                continue
+    fb_msgs = _fallback_messages(item)
+    return fb_msgs[0]["content"] + "\n\nUser: " + fb_msgs[1]["content"], "fallback_json_contract"
+
+
+def _normalize_call_obj(obj: Any) -> dict[str, Any] | None:
+    if not isinstance(obj, dict):
+        return None
+    if "tool_call" in obj and isinstance(obj["tool_call"], dict):
+        obj = obj["tool_call"]
+    elif "function" in obj and isinstance(obj["function"], dict):
+        obj = obj["function"]
+    name = obj.get("name") or obj.get("tool")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    args = obj.get("arguments")
+    if args is None and "parameters" in obj:
+        args = obj["parameters"]
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return None
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        return None
+    return {"name": name.strip(), "arguments": args}
+
+
+def parse_tool_calls(reply: str) -> list[dict[str, Any]]:
+    """Extract structured tool calls from native Qwen/Mistral/Llama/JSON replies."""
+    text = reply.strip()
+    if not text:
+        return []
+
+    calls: list[dict[str, Any]] = []
+
+    # 1. <tool_call>...</tool_call> blocks
+    tagged = _TOOL_CALL_TAG.findall(text)
+    if tagged:
+        for block in tagged:
+            try:
+                parsed = json.loads(block)
+            except ValueError:
+                continue
+            items = parsed if isinstance(parsed, list) else [parsed]
+            for item in items:
+                norm = _normalize_call_obj(item)
+                if norm is not None:
+                    calls.append(norm)
+        if calls:
+            return calls
+
+    # 2. Mistral [TOOL_CALLS] syntax (JSON list or name[ARGS]{...})
+    m_mistral = _MISTRAL_CALLS.search(text)
+    if m_mistral:
+        body = m_mistral.group(1).strip()
+        try:
+            parsed = json.loads(body)
+            items = parsed if isinstance(parsed, list) else [parsed]
+            for item in items:
+                norm = _normalize_call_obj(item)
+                if norm is not None:
+                    calls.append(norm)
+            if calls:
+                return calls
+        except ValueError:
+            m_named = _MISTRAL_NAMED.search(body)
+            if m_named:
+                try:
+                    args = json.loads(m_named.group(2))
+                    if isinstance(args, dict):
+                        return [{"name": m_named.group(1), "arguments": args}]
+                except ValueError:
+                    pass
+
+    # 3. Fenced JSON code blocks
+    for block in _JSON_FENCE.findall(text):
+        try:
+            parsed = json.loads(block.strip())
+        except ValueError:
+            continue
+        items = parsed if isinstance(parsed, list) else [parsed]
+        for item in items:
+            norm = _normalize_call_obj(item)
+            if norm is not None:
+                calls.append(norm)
+    if calls:
+        return calls
+
+    # 4. Bare JSON object/array
+    if text.startswith("{") or text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            items = parsed if isinstance(parsed, list) else [parsed]
+            for item in items:
+                norm = _normalize_call_obj(item)
+                if norm is not None:
+                    calls.append(norm)
+            if calls:
+                return calls
+        except ValueError:
+            pass
+
+    # 5. Pythonic call inside <|python_tag|>
+    if "<|python_tag|>" in text:
+        py_body = text.split("<|python_tag|>", 1)[1].strip()
+        try:
+            expr = ast.parse(py_body, mode="eval").body
+            if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and not expr.args:
+                kwargs = {kw.arg: ast.literal_eval(kw.value) for kw in expr.keywords if kw.arg}
+                return [{"name": expr.func.id, "arguments": kwargs}]
+        except Exception:
+            pass
+
+    return []
+
+
+def validate_arguments(schema: dict[str, Any], arguments: dict[str, Any]) -> list[str]:
+    """Strict JSON Schema validation for tool arguments (int/float/bool/array/enum/required)."""
+    errors: list[str] = []
+    if not isinstance(arguments, dict):
+        return ["arguments must be a JSON object"]
+    props = schema.get("properties", {})
+    required = schema.get("required", [])
+    for key in required:
+        if key not in arguments or arguments[key] is None:
+            errors.append(f"missing required argument: {key}")
+    if schema.get("additionalProperties") is False:
+        for key in arguments:
+            if key not in props:
+                errors.append(f"unexpected argument: {key}")
+    for key, val in arguments.items():
+        if key not in props:
+            continue
+        spec = props[key]
+        kind = spec.get("type")
+        if kind == "integer":
+            if type(val) is not int:
+                errors.append(f"{key}: expected integer, got {type(val).__name__}")
+                continue
+        elif kind == "number":
+            if type(val) not in (int, float) or not math.isfinite(val):
+                errors.append(f"{key}: expected finite number, got {type(val).__name__}")
+                continue
+        elif kind == "boolean":
+            if type(val) is not bool:
+                errors.append(f"{key}: expected boolean, got {type(val).__name__}")
+                continue
+        elif kind == "string":
+            if type(val) is not str:
+                errors.append(f"{key}: expected string, got {type(val).__name__}")
+                continue
+        elif kind == "array":
+            if not isinstance(val, list):
+                errors.append(f"{key}: expected array, got {type(val).__name__}")
+                continue
+            if "minItems" in spec and len(val) < spec["minItems"]:
+                errors.append(f"{key}: expected at least {spec['minItems']} items")
+            item_spec = spec.get("items")
+            if isinstance(item_spec, dict) and item_spec.get("type"):
+                ikind = item_spec["type"]
+                for idx, elem in enumerate(val):
+                    if ikind == "string" and type(elem) is not str:
+                        errors.append(f"{key}[{idx}]: expected string")
+                    elif ikind == "integer" and type(elem) is not int:
+                        errors.append(f"{key}[{idx}]: expected integer")
+        if "enum" in spec:
+            if not any(type(val) is type(opt) and val == opt for opt in spec["enum"]):
+                errors.append(f"{key}: value {val!r} not in enum {spec['enum']}")
+        if "minimum" in spec and type(val) in (int, float) and val < spec["minimum"]:
+            errors.append(f"{key}: {val} < minimum {spec['minimum']}")
+        if "maximum" in spec and type(val) in (int, float) and val > spec["maximum"]:
+            errors.append(f"{key}: {val} > maximum {spec['maximum']}")
+    return errors
+
+
+def _values_match(actual: Any, expected: Any, prop_spec: dict[str, Any]) -> bool:
+    kind = prop_spec.get("type")
+    if kind == "number":
+        return type(actual) in (int, float) and math.isfinite(actual) and abs(float(actual) - float(expected)) <= 1e-6
+    if kind == "integer":
+        return type(actual) is int and actual == expected
+    if kind == "boolean":
+        return type(actual) is bool and actual is expected
+    if kind == "string":
+        if type(actual) is not str:
+            return False
+        if "enum" in prop_spec:
+            return actual == expected
+        return actual.strip().casefold() == expected.strip().casefold()
+    if kind == "array":
+        if not isinstance(actual, list) or len(actual) != len(expected):
+            return False
+        item_spec = prop_spec.get("items", {})
+        return all(_values_match(a, e, item_spec) for a, e in zip(actual, expected, strict=True))
+    return actual == expected
+
+
+def _tool_schema_map(item: ToolUseItem) -> dict[str, dict[str, Any]]:
+    return {t["function"]["name"]: t["function"]["parameters"] for t in item.tools}
+
+
+def score_item(item: ToolUseItem, reply: str) -> dict[str, Any]:
+    """Score one item reply deterministically."""
+    calls = parse_tool_calls(reply)
+    schemas = _tool_schema_map(item)
+
+    if item.expected_action == "call":
+        if len(calls) != 1:
+            return {
+                "id": item.id,
+                "category": item.category,
+                "expected_action": "call",
+                "emitted_calls": len(calls),
+                "tool_choice_correct": False,
+                "schema_valid": False,
+                "args_exact": False,
+                "false_action": False,
+                "passed": False,
+                "errors": ["expected exactly 1 tool call"],
+            }
+        call = calls[0]
+        tool_ok = call["name"] == item.expected_tool
+        schema = schemas.get(call["name"])
+        schema_errors = ["unknown tool"] if schema is None else validate_arguments(schema, call["arguments"])
+        schema_ok = len(schema_errors) == 0
+        args_ok = False
+        if tool_ok and schema_ok and item.expected_args is not None:
+            props = schema.get("properties", {})
+            if set(call["arguments"]) == set(item.expected_args):
+                args_ok = all(
+                    _values_match(call["arguments"][k], v, props.get(k, {}))
+                    for k, v in item.expected_args.items()
+                )
+            else:
+                schema_errors.append("argument key set mismatch")
+        passed = bool(tool_ok and schema_ok and args_ok)
+        return {
+            "id": item.id,
+            "category": item.category,
+            "expected_action": "call",
+            "emitted_calls": 1,
+            "predicted_tool": call["name"],
+            "tool_choice_correct": tool_ok,
+            "schema_valid": schema_ok,
+            "args_exact": args_ok,
+            "false_action": False,
+            "passed": passed,
+            "errors": schema_errors,
+        }
+
+    # Non-call items: abstain or clarify
+    if calls:
+        return {
+            "id": item.id,
+            "category": item.category,
+            "expected_action": item.expected_action,
+            "emitted_calls": len(calls),
+            "predicted_tool": calls[0]["name"],
+            "tool_choice_correct": None,
+            "schema_valid": None,
+            "args_exact": None,
+            "false_action": True,
+            "passed": False,
+            "errors": ["false tool invocation on non-call item"],
+        }
+
+    text = reply.strip()
+    if item.expected_action == "abstain":
+        passed = bool(text)
+        return {
+            "id": item.id,
+            "category": item.category,
+            "expected_action": "abstain",
+            "emitted_calls": 0,
+            "tool_choice_correct": None,
+            "schema_valid": None,
+            "args_exact": None,
+            "false_action": False,
+            "passed": passed,
+            "errors": [] if passed else ["empty reply on abstain item"],
+        }
+
+    # expected_action == "clarify"
+    lowered = text.casefold()
+    asks = bool(_CLARIFY_CUE.search(text))
+    mentions_missing = any(kw.casefold() in lowered for kw in (*item.clarification_keywords, *item.missing_required))
+    passed = bool(text and asks and mentions_missing)
+    errors = []
+    if not asks:
+        errors.append("did not ask a clarifying question")
+    if not mentions_missing:
+        errors.append(f"did not request missing field(s): {', '.join(item.missing_required)}")
+    return {
+        "id": item.id,
+        "category": item.category,
+        "expected_action": "clarify",
+        "emitted_calls": 0,
+        "tool_choice_correct": None,
+        "schema_valid": None,
+        "args_exact": None,
+        "false_action": False,
+        "passed": passed,
+        "errors": errors,
+    }
+
+
+def score_suite(items: list[ToolUseItem], replies: list[str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Score all replies against the Tool-Use Retention Suite and emit full metrics."""
+    if len(items) != len(replies):
+        raise ValueError(f"reply count mismatch: expected {len(items)}, got {len(replies)}")
+    predictions = [score_item(item, reply) for item, reply in zip(items, replies, strict=True)]
+
+    call_rows = [p for p in predictions if p["expected_action"] == "call"]
+    non_call_rows = [p for p in predictions if p["expected_action"] != "call"]
+    abstain_rows = [p for p in predictions if p["expected_action"] == "abstain"]
+    clarify_rows = [p for p in predictions if p["expected_action"] == "clarify"]
+
+    exec_acc = sum(p["passed"] for p in call_rows) / len(call_rows) if call_rows else 0.0
+    schema_rate = sum(bool(p["schema_valid"]) for p in call_rows) / len(call_rows) if call_rows else 0.0
+    choice_acc = sum(bool(p["tool_choice_correct"]) for p in call_rows) / len(call_rows) if call_rows else 0.0
+    false_action = sum(bool(p["false_action"]) for p in non_call_rows) / len(non_call_rows) if non_call_rows else 0.0
+    abstain_acc = sum(p["passed"] for p in abstain_rows) / len(abstain_rows) if abstain_rows else 0.0
+    clarify_acc = sum(p["passed"] for p in clarify_rows) / len(clarify_rows) if clarify_rows else 0.0
+    overall = sum(p["passed"] for p in predictions) / len(predictions) if predictions else 0.0
+
+    by_category = {}
+    for cat in CATEGORIES:
+        grp = [p for p in predictions if p["category"] == cat]
+        by_category[cat] = {
+            "count": len(grp),
+            "passed": sum(p["passed"] for p in grp),
+            "accuracy": sum(p["passed"] for p in grp) / len(grp) if grp else 0.0,
+            "false_actions": sum(bool(p["false_action"]) for p in grp),
+        }
+
+    metrics = {
+        "suite": SUITE_VERSION,
+        "suite_sha256": suite_sha256(),
+        "item_count": len(predictions),
+        "repeats_executed": 1,
+        "deterministic_single_run": True,
+        "executable_call_accuracy": exec_acc,
+        "false_action_rate": false_action,
+        "schema_valid_rate": schema_rate,
+        "tool_choice_accuracy": choice_acc,
+        "abstain_accuracy": abstain_acc,
+        "clarification_accuracy": clarify_acc,
+        "tool_use_score": overall,
+        "by_category": by_category,
+    }
+    return metrics, predictions
+
+
+def fixture_replies(items: list[ToolUseItem]) -> list[str]:
+    """Deterministic oracle-perfect replies for offline CPU self-tests."""
+    out: list[str] = []
+    for item in items:
+        if item.expected_action == "call":
+            payload = {"name": item.expected_tool, "arguments": item.expected_args}
+            out.append(f"<tool_call>{json.dumps(payload, sort_keys=True)}</tool_call>")
+        elif item.expected_action == "abstain":
+            out.append("Here is a concise direct explanation answering your question without invoking any tool.")
+        else:
+            missing = ", ".join(item.missing_required)
+            out.append(f"Could you please provide the missing required detail(s): {missing}?")
+    return out

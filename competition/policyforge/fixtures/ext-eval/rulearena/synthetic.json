@@ -1,0 +1,36 @@
+{
+  "airline": {
+    "problems": [
+      {
+        "label": 80,
+        "text": "Ada flies with a single bag. Her ticket price in dollars is 40"
+      },
+      {
+        "label": 14,
+        "text": "Bo flies with a single bag. Her ticket price in dollars is 7"
+      },
+      {
+        "label": 250,
+        "text": "Cy flies with a single bag. Her ticket price in dollars is 125"
+      }
+    ],
+    "rules": "Synthetic baggage rule: the total cost is twice the ticket price."
+  },
+  "tax": {
+    "problems": [
+      {
+        "label": -300,
+        "text": "name: Dee\nfederal_income_tax_withheld: 300"
+      },
+      {
+        "label": -12,
+        "text": "name: Eli\nfederal_income_tax_withheld: 12"
+      },
+      {
+        "label": 0,
+        "text": "name: Fay\nfederal_income_tax_withheld: 0"
+      }
+    ],
+    "rules": "Synthetic tax rule: the amount owed is the negative of the stated withholding."
+  }
+}

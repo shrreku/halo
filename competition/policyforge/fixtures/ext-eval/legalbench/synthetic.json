@@ -1,0 +1,80 @@
+{
+  "insurance_policy_interpretation": {
+    "rows": [
+      {
+        "answer": "A",
+        "claim": "A sprocket was lost.",
+        "index": "0",
+        "policy": "Covers sprocket loss."
+      },
+      {
+        "answer": "B",
+        "claim": "A cog was lost.",
+        "index": "1",
+        "policy": "Excludes cog loss."
+      },
+      {
+        "answer": "C",
+        "claim": "A gear of unknown kind was lost.",
+        "index": "2",
+        "policy": "Covers some gears."
+      }
+    ],
+    "template": "Read the insurance policy and the insurance claim. Answer whether the claim is covered under the policy with [A: Yes; B: No; C: It's ambiguous]\n\nPolicy: Old.\nClaim: Old.\nLabel: A\n\nPolicy: {{policy}}\nClaim: {{claim}}\nLabel:"
+  },
+  "opp115_policy_change": {
+    "rows": [
+      {
+        "answer": "Yes",
+        "index": "0",
+        "text": "We will email you before changes."
+      },
+      {
+        "answer": "No",
+        "index": "1",
+        "text": "We sell widgets."
+      }
+    ],
+    "template": "Does the clause describe if and how users will be informed about changes to the privacy policy?\n\nClause: Old.\nLabel: Yes\n\nClause: {{text}}\nLabel:"
+  },
+  "privacy_policy_entailment": {
+    "rows": [
+      {
+        "answer": "Correct",
+        "description": "The policy collects location.",
+        "index": "0",
+        "text": "We collect your zip code."
+      },
+      {
+        "answer": "Incorrect",
+        "description": "The policy collects names.",
+        "index": "1",
+        "text": "We never collect names."
+      }
+    ],
+    "template": "Classify if the description of each clause is correct.\n\nClause: Old.\nDescription: Old.\nLabel: Correct\n\nClause: {{text}}\nDescription: {{description}}\nLabel:"
+  },
+  "sara_entailment": {
+    "rows": [
+      {
+        "answer": "Entailment",
+        "case id": "s1",
+        "description": "Quux is a zeta.",
+        "index": "0",
+        "question": "Quux is covered.",
+        "statute": "(a) Zeta rule.",
+        "text": "(a) Zeta rule."
+      },
+      {
+        "answer": "Contradiction",
+        "case id": "s2",
+        "description": "Plink is not omega.",
+        "index": "1",
+        "question": "Plink is covered.",
+        "statute": "(b) Omega rule.",
+        "text": "(b) Omega rule."
+      }
+    ],
+    "template": "Determine whether the following statements are entailed under the statute.\n\nStatute: (a) Widgets are exempt.\nDescription: A gadget is a widget.\nStatement: Gadgets are exempt.\nAnswer: Entailment\n\nStatute: {{statute}}\nDescription: {{description}}\nStatement: {{question}}\nAnswer:"
+  }
+}

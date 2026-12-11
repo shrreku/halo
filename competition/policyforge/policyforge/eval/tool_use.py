@@ -906,7 +906,123 @@ def parse_tool_calls(reply: str) -> list[dict[str, Any]]:
         except Exception:
             pass
 
+    # 6. Gemma-4 native tool call syntax: call:func_name{key:val,...}
+    gemma_calls = _parse_gemma4_native_calls(text)
+    if gemma_calls:
+        return gemma_calls
+
     return []
+
+
+def _parse_gemma4_scalar(raw: str) -> Any:
+    val = raw.strip()
+    if not val:
+        return ""
+    if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+        try:
+            return json.loads(val) if val.startswith('"') else ast.literal_eval(val)
+        except Exception:
+            return val[1:-1]
+    if val == "true":
+        return True
+    if val == "false":
+        return False
+    if val == "null":
+        return None
+    if val.startswith("[") and val.endswith("]"):
+        inner = val[1:-1].strip()
+        if not inner:
+            return []
+        return [_parse_gemma4_scalar(tok) for tok in _split_top_level(inner, ",")]
+    if re.fullmatch(r"-?(?:0|[1-9][0-9]*)", val):
+        return int(val)
+    if re.fullmatch(r"-?(?:0|[1-9][0-9]*)\.[0-9]+(?:[eE][+-]?[0-9]+)?", val):
+        return float(val)
+    return val
+
+
+def _split_top_level(body: str, sep: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    in_quote: str | None = None
+    esc = False
+    for ch in body:
+        if esc:
+            buf.append(ch)
+            esc = False
+            continue
+        if in_quote is not None:
+            buf.append(ch)
+            if ch == "\\":
+                esc = True
+            elif ch == in_quote:
+                in_quote = None
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            buf.append(ch)
+        elif ch in "{[":
+            depth += 1
+            buf.append(ch)
+        elif ch in "}]":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == sep and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    if buf or parts:
+        parts.append("".join(buf))
+    return parts
+
+
+def _parse_gemma4_native_calls(text: str) -> list[dict[str, Any]]:
+    calls: list[dict[str, Any]] = []
+    for match in re.finditer(r"\bcall:([A-Za-z_][A-Za-z0-9_]*)\{", text):
+        fn_name = match.group(1)
+        idx = match.end()
+        depth = 1
+        in_quote: str | None = None
+        esc = False
+        while idx < len(text) and depth > 0:
+            ch = text[idx]
+            if esc:
+                esc = False
+            elif in_quote is not None:
+                if ch == "\\":
+                    esc = True
+                elif ch == in_quote:
+                    in_quote = None
+            else:
+                if ch in ('"', "'"):
+                    in_quote = ch
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+            idx += 1
+        if depth != 0:
+            continue
+        body = text[match.end() : idx - 1].strip()
+        args: dict[str, Any] = {}
+        if body:
+            ok = True
+            for item in _split_top_level(body, ","):
+                if ":" not in item:
+                    ok = False
+                    break
+                k, v = item.split(":", 1)
+                key = k.strip().strip('"').strip("'")
+                if not key:
+                    ok = False
+                    break
+                args[key] = _parse_gemma4_scalar(v)
+            if not ok:
+                continue
+        calls.append({"name": fn_name, "arguments": args})
+    return calls
 
 
 def validate_arguments(schema: dict[str, Any], arguments: dict[str, Any]) -> list[str]:

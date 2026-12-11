@@ -92,7 +92,12 @@ def _generate_with_budget(backend, prompts: list[str], *, max_tokens: int, batch
         if prev_limit is not None:
             backend.max_new_tokens = max_tokens
         if prev_params is not None and hasattr(backend, "sampling_params"):
-            extra = {"skip_special_tokens": False} if getattr(backend, "gpt_oss", False) else {}
+            extra = dict(getattr(backend, "_sampling_extra", {}) or {})
+            if getattr(backend, "gpt_oss", False):
+                extra["skip_special_tokens"] = False
+            stop_ids = getattr(backend, "_stop_token_ids", None)
+            if stop_ids and "stop_token_ids" not in extra:
+                extra["stop_token_ids"] = list(stop_ids)
             backend.params = backend.sampling_params(temperature=0, max_tokens=max_tokens, **extra)
         out: list[str] = []
         for start in range(0, len(prompts), batch_size):

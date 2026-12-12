@@ -22,7 +22,9 @@ if str(ROOT) not in sys.path:
 
 from policyforge.eval import deonticbench as db  # noqa: E402
 from policyforge.eval._deadline import deadline  # noqa: E402
-from policyforge.eval.backends import LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, load_local_backend  # noqa: E402
+from policyforge.eval.backends import (
+    LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, add_max_new_tokens_argument, load_local_backend,
+)  # noqa: E402
 from policyforge.eval.c1_passk import SMOKE_VERSION  # noqa: E402
 
 PROTOCOL = 1
@@ -48,8 +50,9 @@ def _prompt_sha(task: db.Task) -> str:
 
 
 def _live(args, tasks):
+    max_new_tokens = getattr(args, "max_new_tokens", LOCAL_MAX_NEW_TOKENS)
     backend = load_local_backend(args.model, args.adapter, args.engine,
-                                 expect_template_sha=args.expect_template_sha)
+                                 expect_template_sha=args.expect_template_sha, max_new_tokens=max_new_tokens)
     replies = {task.id: [] for task in tasks}
     compile_tasks = [task for task in tasks if task.compile]
     batch_size = getattr(args, "batch_size", LOCAL_BATCH_SIZE)
@@ -71,7 +74,7 @@ def _live(args, tasks):
         "generation": {
             "engine": backend.engine, "seed": args.seed, "first_temperature": 0,
             "sample_temperature": args.temperature if args.k > 1 else None,
-            "batch_size": batch_size, "max_new_tokens": LOCAL_MAX_NEW_TOKENS,
+            "batch_size": batch_size, "max_new_tokens": max_new_tokens,
             "enable_thinking": False, "replies_at_token_limit": backend.replies_at_token_limit,
         },
         **backend.template_fingerprint,
@@ -83,14 +86,15 @@ def _live(args, tasks):
     return replies, identity
 
 
-def _replay(path: Path, trusted_sha: str, inputs: dict, tasks: list[db.Task]):
+def _replay(path: Path, trusted_sha: str, inputs: dict, tasks: list[db.Task], *, protocol: int, mode: str):
     raw = path.with_name("metrics.json").read_bytes()
     if db.sha256(raw) != trusted_sha.lower():
         raise ValueError("source metrics SHA-256 mismatch")
     source = db.strict_json(raw)
     reply_bytes = path.read_bytes()
     if (not isinstance(source, dict) or source.get("inputs") != inputs
-            or source.get("protocol") != PROTOCOL or source.get("smoke_version") != SMOKE_VERSION
+            or source.get("protocol") != protocol or source.get("smoke_version") != SMOKE_VERSION
+            or (mode != db.DEFAULT_MODE and source.get("protocol_mode") != mode)
             or source.get("replies_sha256") != db.sha256(reply_bytes)
             or not isinstance(source.get("commit"), str)
             or not re.fullmatch(r"[0-9a-f]{40,64}", source["commit"])):
@@ -99,13 +103,14 @@ def _replay(path: Path, trusted_sha: str, inputs: dict, tasks: list[db.Task]):
     method = source.get("method")
     k = source.get("k")
     identity = source.get("model_identity")
+    expected_fixture_k = 1 if mode == "direct" else 4
     if method not in (GOLD, FIXTURE, LOCAL) or type(k) is not int or not 1 <= k <= 32:
         raise ValueError("unknown source method or invalid K")
     if method == LOCAL:
         if (not isinstance(identity, dict) or not isinstance(identity.get("model"), str)
                 or not identity["model"] or not isinstance(identity.get("generation"), dict)):
             raise ValueError("saved model replies require source model and generation identity")
-    elif (identity is not None or (method == FIXTURE and (inputs["split"] != "synthetic" or k != 4))
+    elif (identity is not None or (method == FIXTURE and (inputs["split"] != "synthetic" or k != expected_fixture_k))
           or (method == GOLD and (inputs["split"] != "hard" or k != 1))):
         raise ValueError("source self-test method does not match the input or K")
 
@@ -129,11 +134,14 @@ def _replay(path: Path, trusted_sha: str, inputs: dict, tasks: list[db.Task]):
 
 
 def _evaluate(args, rows, inputs):
-    tasks = db.tasks_for(rows)
+    eval_mode = getattr(args, "mode", db.DEFAULT_MODE)
+    protocol = db.PROTOCOL_BY_MODE[eval_mode]
+    tasks = db.tasks_for(rows, mode=eval_mode)
     source = identity = None
     replay = {}
     if args.replay:
-        source, replies = _replay(args.replay, args.expect_source_metrics_sha256, inputs, tasks)
+        source, replies = _replay(args.replay, args.expect_source_metrics_sha256, inputs, tasks,
+                                  protocol=protocol, mode=eval_mode)
         method, k, identity = source["method"], source["k"], source.get("model_identity")
         replay = {"replay": {"source_commit": source["commit"],
                              "source_metrics_sha256": args.expect_source_metrics_sha256.lower(),
@@ -143,7 +151,7 @@ def _evaluate(args, rows, inputs):
         with deadline(args.timeout_seconds, TimeoutError("local inference exceeded its wall-clock limit")):
             replies, identity = _live(args, tasks)
     elif args.fixture:
-        method, k = FIXTURE, 4
+        method, k = FIXTURE, (1 if eval_mode == "direct" else 4)
         replies = {task.id: db.fixture_replies(task) for task in tasks}
     else:
         method, k = GOLD, 1
@@ -158,11 +166,13 @@ def _evaluate(args, rows, inputs):
                    or db.json_text(checks) != db.json_text(source.get("c1_selection"))):
         raise ValueError("recomputed results differ from the trusted source metrics")
     if method != LOCAL and (scores["pass_at_1"]["accuracy"] != 1.0
-                            or (k > 1 and scores["c1_checked_pass_at_k"]["accuracy"] != 1.0)):
+                            or (scores["c1_checked_pass_at_k"] is not None
+                                and scores["c1_checked_pass_at_k"]["accuracy"] != 1.0)):
         raise ValueError("gold or fixture self-test failed")
+    mode_field = {"protocol_mode": eval_mode} if eval_mode != db.DEFAULT_MODE else {}
     return {
-        **scores, **replay, "method": method, "k": k, "commit": _commit(),
-        "protocol": PROTOCOL, "smoke_version": SMOKE_VERSION, "inputs": inputs,
+        **scores, **replay, **mode_field, "method": method, "k": k, "commit": _commit(),
+        "protocol": protocol, "smoke_version": SMOKE_VERSION, "inputs": inputs,
         "model_identity": identity, "replies_sha256": db.sha256(reply_bytes),
         "predictions_sha256": db.sha256(prediction_bytes), "c1_selection": checks,
     }, reply_bytes, prediction_bytes
@@ -180,6 +190,8 @@ def main(argv=None) -> int:
     inputs.add_argument("--fixture", action="store_true", help="Use the pinned synthetic input")
     inputs.add_argument("--snapshot", type=Path, default=db.default_snapshot(), help="Pinned dataset snapshot path")
     parser.add_argument("--out", required=True, type=Path, help="New directory for receipts")
+    parser.add_argument("--mode", choices=db.MODES, default=db.DEFAULT_MODE,
+                        help="Evaluation protocol: compile-once (1), case-compile (2), or direct (3)")
     parser.add_argument("--expect-source-metrics-sha256")
     parser.add_argument("--adapter", type=Path)
     parser.add_argument("--engine", choices=("vllm", "transformers"), default="vllm")
@@ -188,6 +200,7 @@ def main(argv=None) -> int:
     parser.add_argument("--temperature", type=float, default=0.7, help="Temperature for candidates after the first")
     parser.add_argument("--seed", type=int, default=303)
     parser.add_argument("--batch-size", type=int, default=LOCAL_BATCH_SIZE, help="Local prompts per batch (1..64)")
+    add_max_new_tokens_argument(parser)
     parser.add_argument("--timeout-seconds", type=int, default=3600)
     args = parser.parse_args(argv)
     try:
@@ -198,6 +211,8 @@ def main(argv=None) -> int:
         if (args.k is not None or args.adapter or args.expect_template_sha) and not args.model:
             raise ValueError("--k, --adapter and --expect-template-sha require --model")
         args.k = 1 if args.k is None else args.k
+        if args.mode == "direct" and args.k > 1:
+            raise ValueError("--k > 1 is only valid for compile modes")
         if (not 1 <= args.k <= 32 or not 1 <= args.batch_size <= 64
                 or not math.isfinite(args.temperature) or args.temperature <= 0
                 or not 0 <= args.seed <= (2 ** 32 - 1) - 320000 or args.timeout_seconds <= 0):

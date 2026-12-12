@@ -2,7 +2,10 @@
 
 See https://huggingface.co/datasets/gydou/DeonticBench for attribution (CC BY 4.0).
 This adapter uses native case text and excludes gold labels and reference Prolog
-from inference. Its compile/structured-answer protocol is a PolicyForge variant.
+from inference. Supports three explicit protocols:
+- ``compile-once`` (protocol 1, default): PolicyForge compile-once variant on shared-statute subsets.
+- ``case-compile`` (protocol 2): statute + case together compiled to a case-specific C1 Python rule.
+- ``direct`` (protocol 3): strict-JSON direct answers across all five subsets.
 """
 
 from __future__ import annotations
@@ -31,6 +34,9 @@ HARD_SHA256 = {
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "fixtures/ext-eval/deonticbench/synthetic.json"
 FIXTURE_SHA256 = "aa830f11d8bf97d73f299285ea20d01378520e690a6155c8ed0f4b3e50bfd6eb"
 COMPILE_SUBSETS = ("airline", "sara_binary", "sara_numeric")
+MODES = ("compile-once", "case-compile", "direct")
+DEFAULT_MODE = "compile-once"
+PROTOCOL_BY_MODE = {"compile-once": 1, "case-compile": 2, "direct": 3}
 OUTPUTS = {
     "airline": ["number"], "housing": ["yes", "no"], "sara_binary": ["0", "1"],
     "sara_numeric": ["number"], "uscis-aao": ["Accepted", "Dismissed"],
@@ -131,6 +137,7 @@ class Task:
     prompt: str
     rows: list[dict]
     compile: bool
+    case_specific: bool = False
 
 
 def _public_policy(subset: str, statute: str) -> str:
@@ -142,16 +149,48 @@ def _public_policy(subset: str, statute: str) -> str:
     return statute + "\n\n" + instruction
 
 
+def _case_compile_policy(subset: str, row: dict) -> str:
+    instruction = {
+        "airline": (
+            "Compute the total cost in US dollars for this itinerary. "
+            "Write decide(case) to compute and return the numeric answer directly from the statute "
+            "and case facts above (case is an empty dict)."
+        ),
+        "sara_binary": (
+            "Return '1' when the proposition in question follows from the facts and statute above, else '0'. "
+            "Write decide(case) to compute and return '1' or '0' directly from the statute "
+            "and case facts above (case is an empty dict)."
+        ),
+        "sara_numeric": (
+            "Compute the requested amount in US dollars rounded to a whole dollar. "
+            "Write decide(case) to compute and return the numeric answer directly from the statute "
+            "and case facts above (case is an empty dict)."
+        ),
+    }[subset]
+    return (
+        row["statutes"]
+        + "\n\nCase facts:\n" + row["text"]
+        + "\n\nQuestion:\n" + row["question"]
+        + "\n\n" + instruction
+    )
+
+
 def _direct_prompt(subset: str, row: dict) -> str:
     context = {key: row[key] for key in ("statutes", "question", "state", "text") if key in row}
+    if OUTPUTS[subset] == ["number"]:
+        value_spec = "a finite integer (or numeric) value rounded to a whole dollar"
+    else:
+        value_spec = f"one of these string values: {json_text(OUTPUTS[subset])}"
     return ("Answer the question using the supplied context. Return a JSON object with only the key "
-            f"\"answer\" and one of these string values: {json_text(OUTPUTS[subset])}.\n" + json_text(context))
+            f"\"answer\" and {value_spec}.\n" + json_text(context))
 
 
-def tasks_for(rows: dict) -> list[Task]:
+def tasks_for(rows: dict, mode: str = DEFAULT_MODE) -> list[Task]:
+    if mode not in MODES:
+        raise ValueError(f"unknown DeonticBench mode: {mode!r} (expected one of {', '.join(MODES)})")
     tasks = []
     for subset in HARD_COUNTS:
-        if subset in COMPILE_SUBSETS:
+        if mode == "compile-once" and subset in COMPILE_SUBSETS:
             by_statute = {}
             for row in rows[subset]:
                 by_statute.setdefault(row["statutes"], []).append(row)
@@ -159,6 +198,10 @@ def tasks_for(rows: dict) -> list[Task]:
                 view = {"policy": _public_policy(subset, statute), "fields": FIELDS, "outputs": OUTPUTS[subset]}
                 task_id = f"{subset}:{sha256(statute.encode())}"
                 tasks.append(Task(task_id, subset, compiler_prompt(view), group, True))
+        elif mode == "case-compile" and subset in COMPILE_SUBSETS:
+            for row in rows[subset]:
+                view = {"policy": _case_compile_policy(subset, row), "fields": [], "outputs": OUTPUTS[subset]}
+                tasks.append(Task(f"{subset}:{row['id']}", subset, compiler_prompt(view), [row], True, True))
         else:
             tasks.extend(Task(f"{subset}:{row['id']}", subset, _direct_prompt(subset, row), [row], False)
                          for row in rows[subset])
@@ -181,18 +224,34 @@ def label_self_test_replies(task: Task) -> list[str]:
 
 
 def fixture_replies(task: Task) -> list[str]:
-    programs = {
-        "airline": "return 2 * int(case['facts']) if case['facts'].isdigit() else 0",
-        "sara_binary": "return '1' if case['facts'] == 'bright' else '0'",
-        "sara_numeric": "return int(case['facts']) + 1 if case['facts'].isdigit() else 0",
-    }
     if task.compile:
-        program = f"```python\ndef decide(case):\n    {programs[task.subset]}\n```"
+        if task.case_specific:
+            row = task.rows[0]
+            if task.subset == "airline":
+                body = f"return 2 * {int(row['text'])}"
+            elif task.subset == "sara_binary":
+                body = f"return {'1' if row['text'] == 'bright' else '0'!r}"
+            else:
+                body = f"return {int(row['text'])} + 1"
+        else:
+            body = {
+                "airline": "return 2 * int(case['facts']) if case['facts'].isdigit() else 0",
+                "sara_binary": "return '1' if case['facts'] == 'bright' else '0'",
+                "sara_numeric": "return int(case['facts']) + 1 if case['facts'].isdigit() else 0",
+            }[task.subset]
+        program = f"```python\ndef decide(case):\n    {body}\n```"
         return [program, "", "", ""]
     row = task.rows[0]
-    value = ("yes" if "blue" in row["statutes"] else "no") if task.subset == "housing" else (
-        "Accepted" if "green" in row["text"] else "Dismissed"
-    )
+    if task.subset == "airline":
+        value = 2 * int(row["text"])
+    elif task.subset == "sara_binary":
+        value = "1" if row["text"] == "bright" else "0"
+    elif task.subset == "sara_numeric":
+        value = int(row["text"]) + 1
+    elif task.subset == "housing":
+        value = "yes" if "blue" in row["statutes"] else "no"
+    else:
+        value = "Accepted" if "green" in row["text"] else "Dismissed"
     return [json_text({"answer": value})]
 
 
@@ -245,9 +304,13 @@ def score(tasks: list[Task], replies: dict[str, list[str]], k: int, *, label_sel
         if label_self_test or not task.compile:
             primary = [_answer(candidate, outputs) for candidate in candidates]
         else:
-            cases = [{"facts": row["text"], "question": row["question"]} for row in task.rows]
+            if task.case_specific:
+                fields, cases = [], [{}]
+            else:
+                fields = FIELDS
+                cases = [{"facts": row["text"], "question": row["question"]} for row in task.rows]
             if k > 1:
-                result = assess_candidates(candidates, FIELDS, outputs, cases)
+                result = assess_candidates(candidates, fields, outputs, cases)
                 primary, checked = result.primary, result.checked
                 checks[task.id] = {"selected_index": result.selection.selected_index,
                                    "checks": result.selection.checks}
@@ -258,9 +321,10 @@ def score(tasks: list[Task], replies: dict[str, list[str]], k: int, *, label_sel
                                 "expected": _expected(task.subset, row), "pass_at_1": asdict(outcome),
                                 "c1_checked_pass_at_k": asdict(secondary) if secondary is not None else None})
     scaled = [row for row in predictions if row["c1_checked_pass_at_k"] is not None]
+    compile_task_ids = {task.id for task in tasks if task.compile}
     compile_rows = []
     if not label_self_test:
-        compile_rows = [row for row in predictions if row["subset"] in COMPILE_SUBSETS]
+        compile_rows = [row for row in predictions if row["task_id"] in compile_task_ids]
     metrics = {"pass_at_1": _summary(predictions, "pass_at_1"), "task_count": len(tasks),
                "compile_task_count": sum(task.compile for task in tasks) if compile_rows else 0,
                "compile_pass_at_1": _summary(compile_rows, "pass_at_1") if compile_rows else None,

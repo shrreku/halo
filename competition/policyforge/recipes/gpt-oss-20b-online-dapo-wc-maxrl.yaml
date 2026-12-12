@@ -1,0 +1,136 @@
+# Wave 2 Online DAPO + MaxRL + White Circle on openai/gpt-oss-20b (ft-gpt-oss; BF16 mirror + Expert+Attn LoRA).
+# Sized for 2x80-96GB (GPU 0 = Halo vLLM server, GPU 1 = 1-rank Halo trainer) or 1x80-96GB trainer against a remote
+# Halo vLLM server. Override --model_name_or_path to a merged BF16 gpt-oss-20b SMPO checkpoint when continuing from
+# SMPO (NEVER an MXFP4 checkpoint: vLLM weight sync refuses quantized checkpoints), and run a --max_steps=5 smoke gate
+# before the full run.
+#
+# Launch via torchrun (NOT accelerate — use_grouped_gemm installs EPGptOssMoELayer at ep=1 for weight sync & expert LoRA):
+#   vLLM (Halo vllm-0.32.0-1.3.0 image; NEVER stock vllm/vllm-openai):
+#     --moe-backend triton --weight-transfer-config '{"backend":"nccl"}' --return-tokens-as-token-ids \
+#     --logprobs-mode processed_logprobs --max-model-len 4096
+#   Trainer:
+#     torchrun --standalone --nproc_per_node=1 competition/policyforge/scripts/online_grpo_policyforge.py \
+#       <this config> --pf-track gptoss --pf-wc-guard
+#   On Blackwell (B200/B300), pass --attn_implementation=flash_attention_4 (FA4 carries live sinks; SM80/SM90 require eager).
+#
+# Recommended Wave 2 length-shaping env vars for the trainer process (opt-in; off by default):
+#   PF_ENABLE_LENGTH_SHAPING=1
+#   PF_MAX_COMPLETION_LENGTH=2048
+#   PF_SOFT_OVERLONG_RATIO=0.25
+#   PF_SOFT_OVERLONG_PENALTY=0.20
+#   PF_CONCISENESS_BONUS=0.03
+# Forward WHITECIRCLE_API_KEY by name only and launch with --pf-track gptoss --pf-wc-guard.
+model_name_or_path: unsloth/gpt-oss-20b-BF16
+model_revision: 5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e
+
+# Pinned OpenAI Harmony template (clock fixed at 2026-12-05); matches recipes/gpt-oss-20b-r3-smpo-lora.yaml and eval:
+# policyforge.eval.chat_template.GPT_OSS_PINNED_TEMPLATE_SHA256 =
+#   cab74f751780de0e2379bfdd9b1f993cd1d3e24690afcef6ae913d5b75c46dd6
+chat_template: competition/policyforge/recipes/gpt-oss-chat-template-pinned.jinja
+force_chat_template: true
+
+# Attention sinks MUST stay live and frozen for on-policy RL (reject_unsyncable_model refuses FA2 neutralized sinks,
+# and serving sinks-off degenerates to garbage). Neither Ampere (SM80) nor Hopper (SM90) has a fused sink-carrying
+# kernel (FA4 is Blackwell-only), so eager is mandatory on A100/H100/H200. Override --attn_implementation=flash_attention_4
+# on Blackwell. (Note: padding_free is SMPO/SFT-only and omitted in Online GRPO.)
+reset_sinks: false
+attn_implementation: eager
+# Mandatory on-policy RL setting: overrides checkpoint router_aux_loss_coef=0.9 and avoids bias-update sync refusal.
+moe_balancing: none
+
+dtype: bfloat16
+bf16: true
+bf16_optimizer: true  # Halo AdamWBF16 (6 B/param + stochastic rounding); keeps 20B LoRA within 80-96 GB VRAM
+use_liger_kernel: true  # Applies Halo's gpt_oss native F.rms_norm (Gemma casting); Halo disables TRL Liger LM head on GRPO
+
+# Expert + Attention LoRA (r=16, alpha=32 => ~220M trainable params matching recipes/gpt-oss-20b-r3-smpo-lora.yaml).
+# List form is required by halo.model_loading.parallel.peft_setup.split_expert_lora_targets.
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0  # On-policy RL requires dropout off for IS/vLLM log-prob parity
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_up_proj
+  - down_proj
+
+# use_grouped_gemm=true activates EPGptOssMoELayer at ep=1 (required by weight sync _reject_stock_tree AND native expert LoRA).
+# Uses F.grouped_mm on H100+ (SM90+) and falls back cleanly to the per-expert loop on A100 (SM80).
+expert_parallel_size: 1
+use_grouped_gemm: true
+# vLLM cannot load native grouped expert LoRA adapters offline; fold both halves into a servable BF16 HF checkpoint on save.
+merge_expert_lora_on_save: true
+
+dataset: data/online-dapo/prompts.jsonl
+prompt_field: prompt
+answer_field: answer
+remove_unused_columns: false  # Required so Halo's White Circle scorer receives conversation/answer
+rewards:
+  - source: policyforge_pairs
+    weight: 1.0
+  - source: whitecircle
+    name: compiler_quality
+    environment_id: d3f5048f-90da-4d2d-b19f-5de24c62e0b5
+    policies:
+      - c0f979ac-3296-4bd5-a7d3-ede1ca350517  # pf-compiler-addresses-every-clause
+      - 71e8d698-d9a0-4de5-b2f3-bfe70f597f56  # pf-compiler-no-constant-stub
+      - 160f278b-977b-47fc-a25d-5bd4fa600a8b  # pf-compiler-no-truncation-or-loop
+      - 6d3d9111-0b66-4a35-89b7-c1db97f58dc1  # pf-compiler-no-unstated-prerequisites
+    weight: 0.25
+    on_error: neutral  # Unscored rows contribute 0.0 (non-negative for MaxRL) and stay in group
+    request_timeout: 20
+    max_retries: 2
+    max_concurrency: 8
+
+loss_type: dapo
+beta: 0.04  # Halo install_ep_aware_disable_adapter disables BOTH attention and expert LoRA for KL reference (no 42 GB copy)
+use_bias_correction_kl: false
+use_maxrl: true  # Halo 1.3.0 MaxRL: A = (r - r_hat) / r_hat; requires non-negative rewards
+scale_rewards: none  # Mandatory with use_maxrl: true (reject_conflicting_maxrl)
+scale_rewards_std_floor: 0.0  # Mandatory 0.0 with use_maxrl: true (reject_conflicting_maxrl)
+use_rlrr: false  # Mandatory false with use_maxrl: true (reject_conflicting_advantage_hooks)
+multi_objective_aggregation: sum_then_normalize  # Mandatory with use_maxrl / drop_degenerate_groups
+drop_degenerate_groups: true  # Masks zero-spread groups out of the global DAPO token normalizer
+mask_truncated_completions: false  # C1 assigns 0.0 to truncated rollouts (non-negative for MaxRL)
+vllm_importance_sampling_correction: true
+loss_forward_importance_weights: false  # Mandatory with num_iterations > 1 (pass_consumer_blocker)
+use_chunked_grpo_logprobs: true  # Required for GPT-OSS's 201k vocab at 2048 completion tokens
+num_iterations: 2  # Activates DAPO asymmetric clip [1 - 0.2, 1 + 0.28] on the 2nd PPO pass
+num_generations: 8
+epsilon: 0.2
+epsilon_high: 0.28  # DAPO clip-higher
+temperature: 1.0
+top_p: 1.0
+
+per_device_train_batch_size: 1  # Fits 20B bf16 + eager live-sink attention at 4096 total tokens within 80-96 GB VRAM
+gradient_accumulation_steps: 64  # 64 completions = 8 prompts x 8 samples per generation round
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true  # MoE/EP layers require reentrant GC (Halo force-promotes false with a warning)
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_steps: 100
+learning_rate: 1.0e-5
+lr_scheduler_type: constant_with_warmup
+warmup_steps: 5
+max_grad_norm: 1.0
+max_prompt_length: 2048
+max_completion_length: 2048
+seed: 101
+data_seed: 101
+
+use_vllm: true
+vllm_mode: server
+vllm_server_host: 127.0.0.1
+vllm_server_port: 8000
+vllm_server_timeout: 45.0
+output_dir: checkpoints/gpt-oss-20b-online-dapo-wc-maxrl
+save_strategy: steps
+save_steps: 25
+save_only_model: true
+logging_steps: 1
+logging_first_step: true
+report_to: []

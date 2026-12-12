@@ -32,7 +32,9 @@ from policyforge.world.types import Amendment
 
 from .b1 import prepare_amendment, score_prepared, summarize
 from .b6 import DEFAULT_COUNTS, assess_reply, asset_dir, load_slices
-from .backends import LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, _offline_environment, load_local_backend
+from .backends import (
+    LOCAL_BATCH_SIZE, _offline_environment, add_max_new_tokens_argument, load_local_backend,
+)
 from .comparison import wilson_ci
 from .compile import PROMPT_MODES, compiler_prompt, extract_program
 from .screen_v2 import SCREEN_V2_ROOT, load_screen_v2
@@ -64,7 +66,11 @@ def _replies(backend, prompts: list[str], batch_size: int = LOCAL_BATCH_SIZE):
 
 
 def _adjudicated_items(path: Path, *, allow_heldout: bool = False):
-    allowed_splits = ("dev", "screen", "heldout") if allow_heldout else ("dev", "screen")
+    allowed_splits = (
+        ("dev", "screen", "train_dev_probe", "heldout")
+        if allow_heldout
+        else ("dev", "screen", "train_dev_probe")
+    )
     seen = set()
     with path.open(encoding="utf-8") as source:
         for index, line in enumerate(source, 1):
@@ -136,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--engine", choices=("transformers", "vllm"), default="transformers")
     parser.add_argument("--no-prefix-caching", action="store_true", help="disable prefix caching in vLLM")
     parser.add_argument("--batch-size", type=int, default=LOCAL_BATCH_SIZE, help="local prompts per batch")
+    add_max_new_tokens_argument(parser)
     parser.add_argument("--prompt-mode", choices=PROMPT_MODES, default="zero_shot",
                         help="B1 compiler prompt with or without a synthetic worked example")
     parser.add_argument("--amendments", type=int, default=AMENDMENTS_PER_SEED,
@@ -213,6 +220,7 @@ def main(argv: list[str] | None = None) -> int:
                                  if args.screen_v2 or args.screen_v2_only else ([], None))
         backend_options = {"enable_prefix_caching": False} if args.no_prefix_caching else {}
         backend = load_local_backend(args.model, args.adapter, args.engine, **backend_options,
+                                     max_new_tokens=args.max_new_tokens,
                                      expect_template_sha=args.expect_template_sha and args.expect_template_sha.lower())
         adapter = args.adapter.resolve() if args.adapter else None
         adapter_sha = None
@@ -263,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
         "adapter": str(adapter) if adapter else None,
         "adapter_sha256": adapter_sha,
         **backend.template_fingerprint,
-        "generation": {"engine": backend.engine, "do_sample": False, "max_new_tokens": LOCAL_MAX_NEW_TOKENS,
+        "generation": {"engine": backend.engine, "do_sample": False, "max_new_tokens": args.max_new_tokens,
                        "batch_size": args.batch_size, "enable_thinking": False, "prompt_mode": args.prompt_mode,
                        "replies_at_token_limit": backend.replies_at_token_limit},
         "replies_at_token_limit_by_slice": capped,

@@ -1,0 +1,93 @@
+# SMPO (scripts/training/preference/smpo.py) on openai/gpt-oss-20b (unsloth/gpt-oss-20b-BF16 mirror) for
+# Colab Ultra 1x A100 80GB / 1x H100 80GB (Halo 1.3.0).
+#
+# Launch via Halo 1.3.0 positional YAML (torchrun, NOT accelerate — expert LoRA requires Halo's EP MoE layers):
+#   torchrun --nproc_per_node=1 scripts/training/preference/smpo.py <this config>
+#
+# 80GB VRAM budget (BF16 base 41.8 GiB + Expert+Attn LoRA r=16 ~220M params + AdamWBF16 ~1.3 GiB +
+# gradient checkpointing + eager live-sink attention at max_length=2560 ~5.0 GiB + logits/activations ~10-12 GiB):
+# ~62-65 GiB peak (15+ GiB safety margin on A100/H100 80GB).
+model_name_or_path: unsloth/gpt-oss-20b-BF16
+model_revision: 5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e
+
+# Pinned OpenAI Harmony template (clock fixed at 2026-12-05); matches eval exactly:
+# policyforge.eval.chat_template.GPT_OSS_PINNED_TEMPLATE_SHA256 =
+#   cab74f751780de0e2379bfdd9b1f993cd1d3e24690afcef6ae913d5b75c46dd6
+chat_template: competition/policyforge/recipes/gpt-oss-chat-template-pinned.jinja
+force_chat_template: true
+
+# Attention sinks stay live and frozen to match vLLM serving (serving sinks-off degenerates to garbage, and
+# dropping sinks shifts log-probs by ~-3 nats). Neither Ampere (SM80) nor Hopper (SM90) has a fused kernel
+# carrying live sinks (FA4 is Blackwell-only), so eager attention is mandatory on Colab A100/H100.
+# SMPO uses padding_free (not SFT's packing); padding_free MUST be false under eager/SDPA/flex_attention
+# because GPT-OSS dense packing leaks across documents (agent-docs/models/gpt-oss.md).
+reset_sinks: false
+attn_implementation: eager
+padding_free: false
+# Override checkpoint's router_aux_loss_coef=0.9 (which dominates SMPO loss) by disabling MoE aux balancing.
+moe_balancing: none
+
+# Precision & kernels (verified against Halo 1.3.0 LigerFamilySpec for gpt_oss and AdamWBF16).
+bf16: true
+bf16_optimizer: true
+use_liger_kernel: true
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+# Expert + Attention LoRA (r=16, alpha=32 => ~220M trainable params across 24 layers x 32 experts x 3 projections + Q/K/V/O).
+# List form is required by halo.model_loading.parallel.peft_setup.split_expert_lora_targets.
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_up_proj
+- down_proj
+
+# use_grouped_gemm=true activates EP MoE layers at expert_parallel_size=1 so native expert LoRA is realized.
+# Uses F.grouped_mm on H100 (SM90+) and automatically falls back to the per-expert loop on A100 (SM80) with identical adapters.
+expert_parallel_size: 1
+use_grouped_gemm: true
+# vLLM cannot load native grouped expert LoRA adapters; fold both halves into a servable BF16 HF checkpoint on save.
+merge_expert_lora_on_save: true
+
+# Runtime dataset built offline by experiments/gptoss_r3/build_gptoss_data.py (C1-verified, strict firewall clean).
+dataset: data/gptoss-r3/pairs.jsonl
+beta: 1.0
+target_margin: 0.4
+initial_margin: 0.2
+use_margin_schedule: true
+loss_type: smooth_lower_bound
+chosen_sft_ratio: 0.85
+max_length: 2560
+max_prompt_length: 1408
+remove_unused_columns: false
+
+# Optimization (Colab Ultra 1x 80GB: effective batch size 16; run 2 seeds s101 and s303 after 5-step smoke).
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 2
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 101
+data_seed: 101
+
+save_strategy: epoch
+save_only_model: true
+eval_strategy: "no"
+output_dir: checkpoints/gpt-oss-20b-r3-smpo-lora
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

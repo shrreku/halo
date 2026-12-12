@@ -22,6 +22,8 @@ from .c1_passk import SMOKE_VERSION, select_candidate
 from .compile import compiler_prompt, extract_program
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "fresh-dec2026"
+W2_DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "fresh-dec2026-w2"
+SPLITS = ("w1", "w2", "combined")
 MIN_PUBLICATION_DATE = "2026-12-09"
 MIN_PAIRS_PER_ITEM = 20
 VERSIONS = ("old", "new")
@@ -150,6 +152,44 @@ def load_sealed(data_dir: Path = DEFAULT_DATA_DIR) -> tuple[list[SealedItem], di
         "publication_date_range": manifest["publication_date_range"],
     }
     return items, identity
+
+
+def load_combined(w1_dir: Path = DEFAULT_DATA_DIR, w2_dir: Path = W2_DATA_DIR) -> tuple[list[SealedItem], dict]:
+    """Wave 1 + Wave 2 as one population. Each wave is verified against its own seal first."""
+    items1, id1 = load_sealed(w1_dir)
+    items2, id2 = load_sealed(w2_dir)
+    ids = [item.amendment.id for item in items1 + items2]
+    families = [item.amendment.family for item in items1 + items2]
+    docs1 = {item.provenance["document_number"] for item in items1}
+    if len(set(ids)) != len(ids) or len(set(families)) != len(families):
+        raise ValueError("Wave 1 and Wave 2 share an amendment id or family")
+    if docs1 & {item.provenance["document_number"] for item in items2}:
+        raise ValueError("Wave 1 and Wave 2 share a source document")
+    identity = {
+        "benchmark": "fresh-ecfr-eval",
+        "version": "fresh-dec2026-combined-v1",
+        "split": "sealed",
+        "item_count": len(ids),
+        "amendments_sha256": sha256((id1["amendments_sha256"] + id2["amendments_sha256"]).encode("ascii")),
+        "manifest_sha256": sha256((id1["manifest_sha256"] + id2["manifest_sha256"]).encode("ascii")),
+        "publication_date_range": {
+            "min": min(id1["publication_date_range"]["min"], id2["publication_date_range"]["min"]),
+            "max": max(id1["publication_date_range"]["max"], id2["publication_date_range"]["max"]),
+        },
+        "components": {"w1": id1, "w2": id2},
+    }
+    return items1 + items2, identity
+
+
+def load_split(split: str, data_dir: Path | None = None) -> tuple[list[SealedItem], dict]:
+    """Load one of `SPLITS`; `data_dir` overrides the Wave 1 / Wave 2 directory for tests and staged copies."""
+    if split == "w1":
+        return load_sealed(data_dir or DEFAULT_DATA_DIR)
+    if split == "w2":
+        return load_sealed(data_dir or W2_DATA_DIR)
+    if split == "combined":
+        return load_combined(*( (data_dir / "fresh-dec2026", data_dir / "fresh-dec2026-w2") if data_dir else () ))
+    raise ValueError(f"unknown FRESH-ECFR split {split!r}")
 
 
 def _synthetic_fixture_rows() -> list[dict]:
@@ -398,12 +438,16 @@ __all__ = [
     "MIN_PAIRS_PER_ITEM",
     "MIN_PUBLICATION_DATE",
     "SMOKE_VERSION",
+    "SPLITS",
     "SealedItem",
     "Task",
+    "W2_DATA_DIR",
     "gold_replies",
     "json_text",
+    "load_combined",
     "load_fixture",
     "load_sealed",
+    "load_split",
     "score",
     "sha256",
     "strict_json",

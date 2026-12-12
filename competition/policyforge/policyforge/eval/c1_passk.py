@@ -77,11 +77,15 @@ class Selection:
     checks: list[dict]
 
 
-def select_candidate(replies: list[str], fields: list[dict], outputs: list) -> Selection:
+def select_candidate(replies: list[str], fields: list[dict], outputs: list, *,
+                     probes: list[dict] | None = None) -> Selection:
     """Fix the selected index before any actual case is executed."""
     if not replies or any(not isinstance(reply, str) for reply in replies):
         raise ValueError("expected a nonempty sequence of candidate strings")
-    probes = smoke_probes(fields)
+    if probes is None:
+        probes = smoke_probes(fields)
+    elif not probes:
+        raise ValueError("expected public smoke probes")
     checks = []
     for index, reply in enumerate(replies):
         program = extract_program(reply)
@@ -109,8 +113,9 @@ class Assessment:
     checked: list[Outcome]
 
 
-def assess_candidates(replies: list[str], fields: list[dict], outputs: list, cases: list[dict]) -> Assessment:
-    selection = select_candidate(replies, fields, outputs)
+def assess_candidates(replies: list[str], fields: list[dict], outputs: list, cases: list[dict], *,
+                      probes: list[dict] | None = None) -> Assessment:
+    selection = select_candidate(replies, fields, outputs, probes=probes)
     primary = score_reply(replies[0], outputs, cases)
     if selection.selected_index is None:
         checked = [Outcome(error="no_c1_candidate")] * len(cases)

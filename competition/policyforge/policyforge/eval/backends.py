@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import inspect
 import json
@@ -19,7 +20,7 @@ from urllib.request import (HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Prox
                             Request, build_opener)
 
 from ._deadline import deadline
-from .chat_template import eval_template, muse_glimmer_template
+from .chat_template import eval_template, gpt_oss_template, muse_glimmer_template, strip_harmony_channels
 
 
 class BackendError(RuntimeError):
@@ -258,6 +259,23 @@ LOCAL_MAX_NEW_TOKENS = 1024
 LOCAL_BATCH_SIZE = 8
 
 
+def _validate_max_new_tokens(value: int) -> int:
+    if type(value) is not int or not 128 <= value <= 8192:
+        raise ValueError("--max-new-tokens must be an integer between 128 and 8192")
+    return value
+
+
+def add_max_new_tokens_argument(parser: argparse.ArgumentParser) -> None:
+    def parse_limit(value: str) -> int:
+        try:
+            return _validate_max_new_tokens(int(value))
+        except ValueError:
+            raise argparse.ArgumentTypeError("expected an integer between 128 and 8192") from None
+
+    parser.add_argument("--max-new-tokens", type=parse_limit, default=LOCAL_MAX_NEW_TOKENS,
+                        help="Maximum generated tokens per local reply (128..8192, default: %(default)s)")
+
+
 def _offline_environment() -> None:
     # Set these before importing any HF integrations, which read flags at import time.
     for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_DATASETS_OFFLINE",
@@ -290,6 +308,62 @@ def _model_family(model: Path) -> str | None:
 
 MUSE_GLIMMER_GENERATION_PROMPT = "<|start|>assistant"
 MUSE_GLIMMER_FINAL_CHANNEL = " to=user<|message|>"
+# gpt-oss opens an `analysis` message after a bare `<|start|>assistant` and spends the fixed decode cap there. Eval
+# opens its `final` channel instead, spelled exactly as the hub template renders every assistant turn in training.
+GPT_OSS_GENERATION_PROMPT = "<|start|>assistant"
+GPT_OSS_FINAL_CHANNEL = "<|channel|>final<|message|>"
+GPT_OSS_MAX_LORA_RANK = 64
+GPT_OSS_MAX_MODEL_LEN = 8192
+VLLM_DEFAULT_MAX_MODEL_LEN_CAP = 16384
+INKLING2_LOOP_PAD_TOKEN = "<|endoftext|>"
+INKLING2_LOOP_EOS_TOKEN = "<|content_model_end_sampling|>"
+INKLING2_LOOP_STOP_TOKENS = (INKLING2_LOOP_EOS_TOKEN, "<|end_message|>", INKLING2_LOOP_PAD_TOKEN)
+INKLING2_LOOP_FAMILIES = frozenset({"inkling2_loop", "inkling2_loop_text"})
+NEMOTRON_H_PAD_TOKEN = "<unk>"
+NEMOTRON_H_FAMILIES = frozenset({"nemotron_h", "nemotron_h_omni"})
+GEMMA4_FAMILIES = frozenset({"gemma4", "gemma4_text"})
+QWEN4_MOE_FAMILIES = frozenset({"qwen4_moe", "qwen4_moe_text"})
+_NEMOTRON_EXPERT_TARGETS = frozenset({"up_proj", "down_proj"})
+
+
+def _inkling_fallback_stop_token_ids(tokenizer) -> list[int]:
+    ids: list[int] = []
+    unk_id = getattr(tokenizer, "unk_token_id", None)
+    convert = getattr(tokenizer, "convert_tokens_to_ids", None)
+    if callable(convert):
+        for token in INKLING2_LOOP_STOP_TOKENS:
+            token_id = convert(token)
+            if isinstance(token_id, int) and token_id >= 0 and token_id != unk_id and token_id not in ids:
+                ids.append(token_id)
+    pad_id = getattr(tokenizer, "pad_token_id", None)
+    if not ids and isinstance(pad_id, int):
+        ids.append(pad_id)
+    return ids
+
+
+def _vllm_accepts_kwarg(vllm_module, name: str) -> bool:
+    parameters = inspect.signature(vllm_module.LLM).parameters
+    if name in parameters:
+        return True
+    return (
+        any(param.kind is inspect.Parameter.VAR_KEYWORD for param in parameters.values())
+        and hasattr(vllm_module, "EngineArgs")
+        and name in inspect.signature(vllm_module.EngineArgs).parameters
+    )
+
+
+def _configure_nemotron_pad_token(tokenizer) -> None:
+    """Prefer `<unk>` (config.json pad_token_id=0) over EOS `<|im_end|>` for Nemotron-H tokenizers."""
+    eos_id = getattr(tokenizer, "eos_token_id", None)
+    pad_id = getattr(tokenizer, "pad_token_id", None)
+    if pad_id is not None and pad_id != eos_id:
+        return
+    convert = getattr(tokenizer, "convert_tokens_to_ids", None)
+    unk_id = convert(NEMOTRON_H_PAD_TOKEN) if callable(convert) else None
+    if isinstance(unk_id, int) and unk_id >= 0:
+        tokenizer.pad_token = NEMOTRON_H_PAD_TOKEN
+    elif pad_id is None:
+        tokenizer.pad_token = NEMOTRON_H_PAD_TOKEN
 
 
 class _UnverifiedMinistralTemplate(ValueError):
@@ -297,9 +371,15 @@ class _UnverifiedMinistralTemplate(ValueError):
 
 
 class _LocalChat:
+    max_new_tokens = LOCAL_MAX_NEW_TOKENS
     replies_at_token_limit = 0
     ministral_composite = False
     muse_glimmer = False
+    gpt_oss = False
+    inkling2_loop = False
+    gemma4 = False
+    nemotron_h = False
+    qwen4_moe = False
     _ministral_template_override: str | None = None
 
     def _render(self, prompt: str) -> str:
@@ -319,11 +399,24 @@ class _LocalChat:
         elif self.muse_glimmer:
             template_options["chat_template"] = muse_glimmer_template()
             final_channel = True
+        elif self.gpt_oss:
+            # The hub template stamps today's date into the system block; pin it like Ministral's.
+            raw_tpl = getattr(self.tokenizer, "chat_template", None)
+            template_options["chat_template"] = eval_template(raw_tpl) if raw_tpl else gpt_oss_template()
+            final_channel = True
+        elif self.inkling2_loop:
+            # Inkling-2-Mini ignores enable_thinking=False and defaults to reasoning_effort=0.9.
+            # Pass reasoning_effort="none" so eval emits "Thinking effort level: 0" matching training.
+            template_options["reasoning_effort"] = "none"
         # Qwen3 supports this switch. Templates without a thinking mode ignore it.
         rendered = self.tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt}], tokenize=False,
             add_generation_prompt=True, enable_thinking=False, **template_options,
         )
+        if final_channel and self.gpt_oss:
+            if not rendered.endswith(GPT_OSS_GENERATION_PROMPT):
+                raise ValueError("gpt-oss prompt must end with the bare assistant header")
+            return rendered + GPT_OSS_FINAL_CHANNEL
         if final_channel:
             # Muse Glimmer has no thinking switch: after a bare `<|start|>assistant` it opens a `to=self` reasoning
             # message and spends the fixed decode cap there. Open the final message to the user instead, spelled as
@@ -369,9 +462,10 @@ class _LocalChat:
                 **parts}
 
 
-def _hits_token_limit(tokens: list[int], eos_ids: set[int]) -> bool:
+def _hits_token_limit(tokens: list[int], eos_ids: set[int], max_new_tokens: int | None = None) -> bool:
     # Transformers pads rows that finish before other rows in a batch.
-    return len(tokens) == LOCAL_MAX_NEW_TOKENS and eos_ids.isdisjoint(tokens[:-1])
+    limit = LOCAL_MAX_NEW_TOKENS if max_new_tokens is None else max_new_tokens
+    return len(tokens) == limit and eos_ids.isdisjoint(tokens[:-1])
 
 
 def _ensure_chat_template(tokenizer, model: Path) -> None:
@@ -385,39 +479,65 @@ def _ensure_chat_template(tokenizer, model: Path) -> None:
 class TransformersBackend(_LocalChat):
     engine = "transformers"
 
-    def __init__(self, model: Path, adapter: Path | None):
+    def __init__(self, model: Path, adapter: Path | None, *, max_new_tokens: int = LOCAL_MAX_NEW_TOKENS):
+        self.max_new_tokens = _validate_max_new_tokens(max_new_tokens)
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         family = _model_family(model)
         self.ministral_composite = family == "ministral3_composite"
         self.muse_glimmer = family == "muse_glimmer"
+        self.gpt_oss = family == "gpt_oss"
+        self.inkling2_loop = family in INKLING2_LOOP_FAMILIES
+        self.gemma4 = family in GEMMA4_FAMILIES
+        self.nemotron_h = family in NEMOTRON_H_FAMILIES
+        self.qwen4_moe = family in QWEN4_MOE_FAMILIES
         model_class = AutoModelForCausalLM
-        if self.ministral_composite or self.muse_glimmer:
+        if (self.ministral_composite or self.muse_glimmer
+                or family in ("inkling2_loop", "gemma4", "nemotron_h_omni", "qwen4_moe")):
             from transformers import AutoModelForImageTextToText
 
             model_class = AutoModelForImageTextToText
 
         self.torch = torch
-        self.tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True, token=False)
+        tok_kwargs: dict = {"local_files_only": True, "token": False}
+        if self.qwen4_moe:
+            tok_kwargs["trust_remote_code"] = True
+        self.tokenizer = AutoTokenizer.from_pretrained(model, **tok_kwargs)
         _ensure_chat_template(self.tokenizer, model)
         self.tokenizer.padding_side = "left"
+        if self.nemotron_h:
+            _configure_nemotron_pad_token(self.tokenizer)
         if self.tokenizer.pad_token_id is None:
-            self.tokenizer.pad_token = self.tokenizer.eos_token
+            if self.tokenizer.eos_token is not None:
+                self.tokenizer.pad_token = self.tokenizer.eos_token
+            elif self.inkling2_loop:
+                self.tokenizer.pad_token = INKLING2_LOOP_PAD_TOKEN
         if self.tokenizer.pad_token_id is None:
             raise ValueError("tokenizer has neither a padding nor an EOS token")
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         dtype = torch.bfloat16 if self.device == "cuda" and torch.cuda.is_bf16_supported() else (
             torch.float16 if self.device == "cuda" else torch.float32
         )
-        weights = model_class.from_pretrained(
-            model, torch_dtype=dtype, local_files_only=True, token=False,
-        )
+        load_kwargs = {"torch_dtype": dtype, "local_files_only": True, "token": False}
+        if self.nemotron_h:
+            load_kwargs["trust_remote_code"] = False
+        elif self.qwen4_moe:
+            load_kwargs["trust_remote_code"] = True
+        if self.gemma4:
+            # Gemma 4 full-attention layers have global_head_dim=512, rejected by FA2/FA4.
+            load_kwargs["attn_implementation"] = "sdpa"
+        weights = model_class.from_pretrained(model, **load_kwargs)
         if adapter is not None:
             from peft import PeftModel
 
             weights = PeftModel.from_pretrained(weights, str(adapter), local_files_only=True, token=False)
         self.weights = weights.to(self.device).eval()
+
+    def _fallback_eos_token_ids(self) -> list[int]:
+        if not self.inkling2_loop:
+            return []
+        return _inkling_fallback_stop_token_ids(self.tokenizer)
 
     def generate(self, prompts: list[str], *, temperature: float = 0, seed: int = 0) -> list[str]:
         batch = self.tokenizer.pad(
@@ -427,43 +547,156 @@ class TransformersBackend(_LocalChat):
         sampling = {"temperature": temperature, "top_k": 0, "top_p": 1.0} if temperature else {}
         if sampling:
             self.torch.manual_seed(seed)
+        eos = getattr(getattr(self.weights, "generation_config", None), "eos_token_id", None)
+        stop_kwargs = {}
+        if eos is None:
+            fallback_eos = self._fallback_eos_token_ids()
+            if fallback_eos:
+                eos = fallback_eos if len(fallback_eos) > 1 else fallback_eos[0]
+                stop_kwargs["eos_token_id"] = eos
         with self.torch.inference_mode():
             generated = self.weights.generate(
-                **batch, do_sample=bool(sampling), num_beams=1, max_new_tokens=LOCAL_MAX_NEW_TOKENS,
-                pad_token_id=self.tokenizer.pad_token_id, **sampling,
+                **batch, do_sample=bool(sampling), num_beams=1, max_new_tokens=self.max_new_tokens,
+                pad_token_id=self.tokenizer.pad_token_id, **stop_kwargs, **sampling,
             )
         new_tokens = generated[:, batch["input_ids"].shape[1]:]
-        eos = self.weights.generation_config.eos_token_id
         eos_ids = set(eos if isinstance(eos, (list, tuple)) else [] if eos is None else [eos])
-        self.replies_at_token_limit += sum(_hits_token_limit(tokens, eos_ids) for tokens in new_tokens.tolist())
+        self.replies_at_token_limit += sum(
+            _hits_token_limit(tokens, eos_ids, self.max_new_tokens) for tokens in new_tokens.tolist()
+        )
+        if self.gpt_oss:
+            raw_decoded = self.tokenizer.batch_decode(
+                new_tokens, skip_special_tokens=False,
+                clean_up_tokenization_spaces=False,
+            )
+            pad_tok = getattr(self.tokenizer, "pad_token", None)
+            cleaned = []
+            for text in raw_decoded:
+                if pad_tok:
+                    text = text.replace(pad_tok, "")
+                cleaned.append(strip_harmony_channels(text))
+            return cleaned
         return self.tokenizer.batch_decode(
             new_tokens, skip_special_tokens=True,
             clean_up_tokenization_spaces=False,
         )
 
 
+def _load_generation_stop_token_ids(model: Path) -> list[int]:
+    """Read multi-EOS stop_token_ids from checkpoint generation_config.json.
+
+    When VLLMBackend passes `generation_config="vllm"`, vLLM ignores checkpoint
+    `generation_config.json` and drops secondary EOS tokens (such as Gemma-4's
+    `<turn|>` id 106 in `[1, 106, 50]`), causing greedy replies to run to max_tokens.
+    """
+    cfg_path = model / "generation_config.json"
+    if not cfg_path.is_file():
+        return []
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    eos = cfg.get("eos_token_id")
+    if isinstance(eos, int) and not isinstance(eos, bool):
+        return [eos]
+    if isinstance(eos, (list, tuple)):
+        ids: list[int] = []
+        for item in eos:
+            if isinstance(item, int) and not isinstance(item, bool) and item not in ids:
+                ids.append(item)
+        return ids
+    return []
+
+
+def _vllm_max_model_len(model: Path) -> int | None:
+    """Resolve an automatic KV-cache-safe `max_model_len` for vLLM.
+
+    Honors `PF_VLLM_MAX_MODEL_LEN` when set; otherwise caps long-context models
+    (whose `max_position_embeddings` or `text_config.max_position_embeddings`
+    exceeds `VLLM_DEFAULT_MAX_MODEL_LEN_CAP` = 16384, e.g. Qwen3/Qwen3.5/Ministral-3
+    at 262144) so vLLM does not OOM allocating KV cache on 24–40 GB GPUs.
+    """
+    raw_env = os.environ.get("PF_VLLM_MAX_MODEL_LEN", "").strip()
+    if raw_env:
+        try:
+            env_len = int(raw_env)
+        except ValueError:
+            raise ValueError(f"PF_VLLM_MAX_MODEL_LEN must be a positive integer, got {raw_env!r}") from None
+        if env_len <= 0:
+            raise ValueError(f"PF_VLLM_MAX_MODEL_LEN must be a positive integer, got {raw_env!r}")
+        return env_len
+    cfg_path = model / "config.json"
+    if not cfg_path.is_file():
+        return None
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    text_cfg = cfg.get("text_config")
+    max_pos = text_cfg.get("max_position_embeddings") if isinstance(text_cfg, dict) else None
+    if not isinstance(max_pos, int) or isinstance(max_pos, bool):
+        max_pos = cfg.get("max_position_embeddings")
+    if isinstance(max_pos, int) and not isinstance(max_pos, bool) and max_pos > VLLM_DEFAULT_MAX_MODEL_LEN_CAP:
+        return VLLM_DEFAULT_MAX_MODEL_LEN_CAP
+    return None
+
+
 class VLLMBackend(_LocalChat):
     engine = "vllm"
 
     def __init__(self, model: Path, adapter: Path | None, *, enforce_eager: bool = True,
-                 enable_prefix_caching: bool | None = None):
+                 enable_prefix_caching: bool | None = None, max_new_tokens: int = LOCAL_MAX_NEW_TOKENS,
+                 max_model_len: int | None = None):
+        self.max_new_tokens = _validate_max_new_tokens(max_new_tokens)
         family = _model_family(model)
         self.ministral_composite = family == "ministral3_composite"
         self.muse_glimmer = family == "muse_glimmer"
+        self.gpt_oss = family == "gpt_oss"
+        self.inkling2_loop = family in INKLING2_LOOP_FAMILIES
+        self.gemma4 = family in GEMMA4_FAMILIES
+        self.nemotron_h = family in NEMOTRON_H_FAMILIES
+        self.qwen4_moe = family in QWEN4_MOE_FAMILIES
         if self.ministral_composite and adapter is not None:
-            raise ValueError("Ministral composite LoRA adapters require --engine transformers")
+            raise ValueError(
+                "Ministral composite LoRA adapters cannot be loaded raw in vLLM (language_model.* PEFT prefix "
+                "mismatch). Export a standalone BF16 merged checkpoint first via:\n"
+                f"  python3 scripts/export_merged_bf16.py --base {model} --adapter {adapter} --out <merged_dir>\n"
+                "then evaluate <merged_dir> with --engine vllm (without --adapter), or pass --engine transformers."
+            )
+        if self.nemotron_h and adapter is not None:
+            adapter_cfg = json.loads((adapter / "adapter_config.json").read_text())
+            targets = adapter_cfg.get("target_modules") or []
+            target_items = [str(t) for t in targets] if isinstance(targets, list) else [str(targets)]
+            if any(tok in item for item in target_items for tok in _NEMOTRON_EXPERT_TARGETS):
+                raise ValueError(
+                    "Nemotron-H expert LoRA adapters (up_proj/down_proj) cannot be loaded raw in vLLM. "
+                    "Fold during training with merge_expert_lora_on_save: true and evaluate the exported BF16 "
+                    "checkpoint without --adapter."
+                )
 
         import vllm
 
-        parameters = inspect.signature(vllm.LLM).parameters
         options = {"enforce_eager": enforce_eager}
+        if self.gpt_oss:
+            options.update(enable_prefix_caching=False, max_model_len=GPT_OSS_MAX_MODEL_LEN)
+            if os.environ.get("PF_GPTOSS_LORA") == "1":
+                options.update(enable_lora=True, max_lora_rank=GPT_OSS_MAX_LORA_RANK)
+        if family in ("gemma4", "qwen4_moe") and _vllm_accepts_kwarg(vllm, "language_model_only"):
+            options["language_model_only"] = True
+        if self.nemotron_h and _vllm_accepts_kwarg(vllm, "mamba_ssm_cache_dtype"):
+            options["mamba_ssm_cache_dtype"] = "float32"
         if enable_prefix_caching is not None:
             options["enable_prefix_caching"] = enable_prefix_caching
-        if "generation_config" in parameters or (
-                any(param.kind is inspect.Parameter.VAR_KEYWORD for param in parameters.values())
-                and hasattr(vllm, "EngineArgs")
-                and "generation_config" in inspect.signature(vllm.EngineArgs).parameters):
+        if _vllm_accepts_kwarg(vllm, "generation_config"):
             options["generation_config"] = "vllm"
+        if max_model_len is not None:
+            if type(max_model_len) is not int or max_model_len <= 0:
+                raise ValueError("max_model_len must be a positive integer")
+            options["max_model_len"] = max_model_len
+        elif "max_model_len" not in options:
+            capped_len = _vllm_max_model_len(model)
+            if capped_len is not None:
+                options["max_model_len"] = capped_len
         self.lora_request = None
         if adapter is not None:
             from vllm.lora.request import LoRARequest
@@ -476,33 +709,54 @@ class VLLMBackend(_LocalChat):
                 raise ValueError("LoRA rank exceeds vLLM's supported range")
             options.update(enable_lora=True, max_lora_rank=max_rank)
             self.lora_request = LoRARequest("policyforge", 1, str(adapter))
-        self.weights = vllm.LLM(model=str(model), tokenizer=str(model), trust_remote_code=False, **options)
+        self.weights = vllm.LLM(
+            model=str(model), tokenizer=str(model), trust_remote_code=self.qwen4_moe, **options
+        )
         self.tokenizer = self.weights.get_tokenizer()
-        if (self.ministral_composite or self.muse_glimmer) and (
+        if (self.ministral_composite or self.muse_glimmer or self.gemma4 or self.nemotron_h
+                or self.inkling2_loop or self.qwen4_moe) and (
             not hasattr(self.tokenizer, "apply_chat_template")
             or not getattr(self.tokenizer, "chat_template", None)
         ):
             from transformers import AutoTokenizer
 
-            self.tokenizer = AutoTokenizer.from_pretrained(str(model), local_files_only=True, token=False)
+            tok_kwargs: dict = {"local_files_only": True, "token": False}
+            if self.qwen4_moe:
+                tok_kwargs["trust_remote_code"] = True
+            self.tokenizer = AutoTokenizer.from_pretrained(str(model), **tok_kwargs)
         _ensure_chat_template(self.tokenizer, model)
+        if self.nemotron_h:
+            _configure_nemotron_pad_token(self.tokenizer)
         self.sampling_params = vllm.SamplingParams
-        self.params = self.sampling_params(temperature=0, max_tokens=LOCAL_MAX_NEW_TOKENS)
+        self._stop_token_ids = _load_generation_stop_token_ids(model)
+        if self.inkling2_loop and not self._stop_token_ids:
+            self._stop_token_ids = _inkling_fallback_stop_token_ids(self.tokenizer)
+        self._sampling_extra: dict = {"skip_special_tokens": False} if self.gpt_oss else {}
+        if (
+            len(self._stop_token_ids) > 1
+            or ((self.gemma4 or self.inkling2_loop or self.qwen4_moe) and self._stop_token_ids)
+        ):
+            self._sampling_extra["stop_token_ids"] = list(self._stop_token_ids)
+        self.params = self.sampling_params(temperature=0, max_tokens=self.max_new_tokens, **self._sampling_extra)
 
     def generate(self, prompts: list[str], *, temperature: float = 0, seed: int = 0) -> list[str]:
         requests = [{"prompt_token_ids": self._encode(prompt)} for prompt in prompts]
         params = self.params if not temperature else self.sampling_params(
-            temperature=temperature, seed=seed, max_tokens=LOCAL_MAX_NEW_TOKENS,
+            temperature=temperature, seed=seed, max_tokens=self.max_new_tokens, **self._sampling_extra,
         )
         results = self.weights.generate(requests, params, lora_request=self.lora_request, use_tqdm=False)
         outputs = [result.outputs[0] for result in results]
-        self.replies_at_token_limit += sum(len(result.token_ids) >= LOCAL_MAX_NEW_TOKENS for result in outputs)
+        self.replies_at_token_limit += sum(len(result.token_ids) >= self.max_new_tokens for result in outputs)
+        if self.gpt_oss:
+            return [strip_harmony_channels(result.text) for result in outputs]
         return [result.text for result in outputs]
 
 
 def load_local_backend(model: str, adapter: Path | None, engine: str, *, expect_template_sha: str | None = None,
-                       enforce_eager: bool = True, enable_prefix_caching: bool | None = None):
+                       enforce_eager: bool = True, enable_prefix_caching: bool | None = None,
+                       max_new_tokens: int = LOCAL_MAX_NEW_TOKENS):
     """Use staged weights and optionally require the base's exact or rendered compatibility SHA."""
+    _validate_max_new_tokens(max_new_tokens)
     _offline_environment()
     model_path = _local_model_path(model)
     if adapter is not None:
@@ -513,6 +767,8 @@ def load_local_backend(model: str, adapter: Path | None, engine: str, *, expect_
         if not (adapter / "adapter_model.safetensors").is_file():
             raise ValueError("--adapter must contain adapter_model.safetensors")
     options = {"enforce_eager": enforce_eager} if engine == "vllm" else {}
+    if max_new_tokens != LOCAL_MAX_NEW_TOKENS:
+        options["max_new_tokens"] = max_new_tokens
     if engine == "vllm" and enable_prefix_caching is not None:
         options["enable_prefix_caching"] = enable_prefix_caching
     backend = {"transformers": TransformersBackend, "vllm": VLLMBackend}[engine](model_path, adapter, **options)

@@ -17,7 +17,9 @@ from decimal import Decimal, InvalidOperation
 from functools import partial
 from pathlib import Path
 
-from policyforge.eval.backends import LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, _offline_environment, load_local_backend
+from policyforge.eval.backends import (
+    LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, _offline_environment, add_max_new_tokens_argument, load_local_backend,
+)
 from policyforge.eval.command import _commit, _replies
 from policyforge.world.types import Amendment
 
@@ -485,15 +487,16 @@ def _eval(args) -> dict:
         config.update(provenance)
     else:
         _offline_environment()
+        max_new_tokens = getattr(args, "max_new_tokens", LOCAL_MAX_NEW_TOKENS)
         backend = load_local_backend(args.model, args.adapter, args.engine,
-                                     expect_template_sha=args.expect_template_sha)
+                                     expect_template_sha=args.expect_template_sha, max_new_tokens=max_new_tokens)
         batch_size = getattr(args, "batch_size", LOCAL_BATCH_SIZE)
         generate = partial(_replies, backend, batch_size=batch_size)
         config.update(method="local_checkpoint", model=args.model,
                       resolved_model_path=getattr(backend, "model_path", None),
                       adapter=str(args.adapter.resolve()) if args.adapter else None,
                       generation={"engine": backend.engine, "do_sample": False,
-                                  "max_new_tokens": LOCAL_MAX_NEW_TOKENS, "batch_size": batch_size,
+                                  "max_new_tokens": max_new_tokens, "batch_size": batch_size,
                                   "enable_thinking": False}, **backend.template_fingerprint)
         if args.adapter:
             with (args.adapter / "adapter_model.safetensors").open("rb") as weights:
@@ -572,6 +575,7 @@ def main(argv=None) -> int:
     evaluate.add_argument("--expect-source-metrics-sha256",
                           help="trusted source metrics SHA-256 recorded separately, required with --replies")
     evaluate.add_argument("--batch-size", type=int, default=LOCAL_BATCH_SIZE, help="local prompts per batch (1..64)")
+    add_max_new_tokens_argument(evaluate)
     for command in (real, eu, repair, evaluate):
         command.add_argument("--out", type=Path, required=True)
         command.add_argument("--benchmark", type=Path,

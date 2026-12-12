@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import functools
 import gzip
 import hashlib
 import json
@@ -229,9 +230,11 @@ def check_firewall(firewall: Firewall, *texts: str, source: Source | None = None
             raise FirewallError("evaluation family")
         texts = (*texts, amendment.id, amendment.family, amendment.lineage, amendment.note,
                  amendment.old.reference, amendment.new.reference, *amendment_texts(amendment))
+    from policyforge.eval.report_benchmarks import has_benchmark_identifier
+
     for text in texts:
         text = urllib.parse.unquote(text)
-        if _BLOCKED.search(text):
+        if _BLOCKED.search(text) or has_benchmark_identifier(text):
             raise FirewallError("blocked evaluation domain or benchmark marker")
         if any(int(a or b) in SEALED_EVAL_CFR_TITLES for a, b in _CFR_TITLE.findall(text)):
             raise FirewallError("sealed CFR title")
@@ -246,16 +249,37 @@ def amendment_texts(amendment: Amendment) -> list[str]:
             for text in (version.text, compiler_prompt(version.compiler_view()))]
 
 
+# Sealed post-cutoff Federal Register splits. Each is a separate firewall suite (Wave 2 is harder, same protocol).
+FRESH_ECFR_SUITES = (
+    ("fresh-dec2026", "data/fresh-dec2026"),
+    ("fresh-dec2026-w2", "data/fresh-dec2026-w2"),
+)
+
+
+@functools.lru_cache(maxsize=4)
+def _cached_fresh_blind_v3_fingerprints(seeds: tuple[int, ...]) -> dict:
+    from policyforge.eval.fresh_blind_v3 import get_fresh_blind_v3_fingerprints
+
+    return get_fresh_blind_v3_fingerprints(seeds=seeds)
+
+
 def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (101, 202, 303),
                   count: int = 120, *, extra_anchors: dict[str, list[str]] | None = None,
-                  include_fresh_ecfr: bool = True) -> Firewall:
+                  include_fresh_ecfr: bool = True,
+                  include_fresh_blind_v3: bool = True,
+                  include_tool_use: bool = True) -> Firewall:
     """Collect eval anchors locally. No anchor text is used in a provider request."""
     from policyforge.eval.compile import compiler_prompt
+    from policyforge.eval.report_benchmarks import (
+        ASSET_SUBDIR, STRICT_SUITES, asset_root, collect_anchors, load_assets,
+    )
     from policyforge.eval.screen_v2 import load_screen_v2
     from policyforge.world.generator import generate_scenarios
 
     from .policycompiler_eval import load_stage
 
+    report_files, report_pin = load_assets(asset_root(root))
+    report_anchors = collect_anchors(report_files)
     anchors = {split: [] for split in EVAL_SPLITS}
     blocked_families = set()
     for split in ("dev", "dev-hard", "heldout"):
@@ -268,6 +292,8 @@ def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (10
                     anchors[split].extend((version.text, compiler_prompt(version.compiler_view())))
         amendments = []
         for path in sorted((root / "data" / split).rglob("*.jsonl")):
+            if path.is_relative_to(root / ASSET_SUBDIR):
+                continue
             for row in read_jsonl(path):
                 if "old" in row and "new" in row and row.get("split") == split:
                     amendments.append(Amendment.from_dict(row))
@@ -285,18 +311,32 @@ def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (10
         anchors[split].extend(text for amendment in amendments for text in amendment_texts(amendment))
     dataset = load_stage(benchmark_path)
     anchors["policycompiler"] = [row["policy_text"] for row in dataset["policies"]]
-    fresh_ecfr_path = root / "data/fresh-dec2026/amendments.jsonl"
-    if include_fresh_ecfr and fresh_ecfr_path.is_file():
-        fresh_amendments = [Amendment.from_dict(row) for row in read_jsonl(fresh_ecfr_path)]
-        blocked_families.update(amendment.family for amendment in fresh_amendments)
-        anchors["fresh-dec2026"] = [
-            text for amendment in fresh_amendments for text in amendment_texts(amendment)
-        ]
+    for suite, rel in FRESH_ECFR_SUITES:
+        fresh_ecfr_path = root / rel / "amendments.jsonl"
+        if include_fresh_ecfr and fresh_ecfr_path.is_file():
+            fresh_amendments = [Amendment.from_dict(row) for row in read_jsonl(fresh_ecfr_path)]
+            blocked_families.update(amendment.family for amendment in fresh_amendments)
+            anchors[suite] = [
+                text for amendment in fresh_amendments for text in amendment_texts(amendment)
+            ]
+    if include_fresh_blind_v3:
+        fb_fp = _cached_fresh_blind_v3_fingerprints(tuple(seeds))
+        blocked_families.update(fb_fp["families"])
+        anchors.update(fb_fp["anchors"])
+    if include_tool_use:
+        from policyforge.eval.tool_use import tool_use_firewall_anchors
+
+        anchors["tool_use"] = tool_use_firewall_anchors()
+    if missing := [suite for suite in STRICT_SUITES if not report_anchors.get(suite)]:
+        raise ValueError("missing strict firewall anchors: " + ", ".join(missing))
+    anchors.update(report_anchors)
     if extra_anchors:
         if anchors.keys() & extra_anchors.keys():
             raise ValueError("additional anchors cannot replace canonical evaluation anchors")
         anchors.update(extra_anchors)
-    return Firewall(anchors, blocked_families)
+    firewall = Firewall(anchors, blocked_families)
+    firewall.report_benchmark_pin = report_pin
+    return firewall
 
 
 def _ecfr_url(title: int, section: str, on: str, split: str) -> str:

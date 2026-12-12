@@ -1,0 +1,91 @@
+# Method 6 — Mamba-Protected Target Separation SFT LoRA (scripts/training/sft.py) — Track ft-nemotron:
+# NVIDIA Nemotron 3.5 Lightning (nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 — 31.6B total / ~3B active;
+# 52 layers: 23 Mamba-2, 23 MoE, 6 attention; native transformers NemotronHForCausalLM, no auto_map).
+#
+# Architecture-Redistribution Arm vs E1-SFT (recipes/nemotron-3.5-lightning-e1-sft.yaml):
+#   - E1-SFT adapted Attention (q/k/v/o) + Mamba-2 (in_proj/out_proj) with routed MoE experts frozen.
+#   - This Mamba-Protected + Routed-MoE arm changes TWO architectural axes simultaneously (freezing
+#     ALL Mamba-2 recurrent mixer projections in_proj/out_proj/conv1d while shifting LoRA capacity
+#     into Routed MoE MLP experts up_proj/down_proj; shared-expert up/down stay frozen). Pair with a
+#     separate Attention-only (q/k/v/o) control whenever isolating pure Mamba-freezing from MoE capacity.
+#   - CRITICAL: merge_expert_lora_on_save: true folds both PEFT attention adapters and native EP
+#     expert adapters at save time into a standalone BF16 checkpoint (~59 GB; keep save_total_limit: 1),
+#     because merge_peft_adapters.py refuses mixed expert-LoRA adapters on nemotron_h.
+#   - Dataset, LR, epochs, effective batch size, and seed match E1-SFT identically.
+#
+# Launch:
+#   torchrun --nproc_per_node=1 scripts/training/sft.py \
+#     competition/policyforge/recipes/nemotron-3.5-lightning-mamba-protected-sft.yaml \
+#     --dataset=data/nemotron-clean-e1/nemotron_e1_sft_clean.jsonl \
+#     --output_dir=runs/nemotron-mamba-protected-sft/checkpoints
+
+# --- Model ---
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+model_revision: a9904d24bcc1d289a1950fa9d2b978c47cf903b9
+trust_remote_code: false
+pad_token: "<unk>"
+moe_balancing: none
+bf16: true
+bf16_optimizer: true
+
+# --- Parallelism & MoE ---
+expert_parallel_size: 1               # override to 8 on 8-GPU nodes (128 routed experts -> 16/rank)
+use_grouped_gemm: true
+fp32_grad_reduce: true
+ep_lazy_loading: true
+
+# --- LoRA (Attention + Routed MoE MLP ONLY; Mamba-2 in_proj, out_proj, conv1d explicitly frozen) ---
+use_peft: true
+lora_r: 32                            # multiple of 8: native grouped expert-LoRA kernel stride
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules:
+  # Attention (6/52 layers; adapted via PEFT)
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  # Routed MoE MLP experts (128 x 23 layers; peeled to native EP grouped expert-LoRA)
+  - up_proj
+  - down_proj
+  # Mamba-2 (23/52 layers): in_proj, out_proj, and conv1d intentionally omitted -> strictly frozen
+merge_expert_lora_on_save: true
+
+# --- Dataset (identical to E1-SFT for clean controlled ablation; 22-suite firewall clean) ---
+dataset: data/nemotron-clean-e1/nemotron_e1_sft_clean.jsonl
+conversation_field: messages
+tools_field: tools_json
+assistant_message_template: "<|im_start|>assistant\n"
+train_on_completions_only: true
+packing: false
+max_length: 4096
+remove_unused_columns: false
+
+# --- Training Schedule (matched 1-to-1 with E1-SFT: effective batch 16, 2 epochs, seed 303) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 2
+learning_rate: 4.5e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Checkpointing & Logging ---
+output_dir: checkpoints/nemotron-3.5-lightning-mamba-protected-sft
+save_strategy: epoch
+save_total_limit: 1
+save_only_model: true
+eval_strategy: "no"
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

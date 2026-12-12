@@ -1,0 +1,112 @@
+# Method 6 — Stage-2 Trace-CISPO + MaxRL + 0-VRAM Anchor-KL (competition/policyforge/scripts/train_trace_cispo.py)
+# Track ft-nemotron: NVIDIA Nemotron 3.5 Lightning (nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16).
+#
+# Parent Checkpoint & Wake Pool (from runs/20261212-nemotron-clean-e1/stage2_drgrpo_spec.json):
+#   - Parent Stage-1 Adapter: runs/20261212-nemotron-clean-e1/s303/train/checkpoints/checkpoint-86
+#     (34.90 MB Attention + Mamba-2 PEFT adapter, sha256=2058b1e7a3b27b54fffb868e6f6fa26cbb99adcadeb5f9e461ad2fbf111dfa09).
+#     Merge checkpoint-86 ephemerally onto the BF16 base at launch and pass via --model_name_or_path=<merged_checkpoint-86_dir>
+#     so Stage-2 PEFT disable_adapter() anchors against checkpoint-86 (0 extra VRAM for reference/anchor models).
+#   - Wake Pool: stage2_wake_pool_96.jsonl (96 C1-verified, 22-suite-clean prompts, K=8 on-policy vLLM rollouts
+#     with C1 execution rewards + optional SBFL 2D token_weights / old_per_token_logps).
+#   - Retention Guardrail: interleaved 0-VRAM Base-Logit Anchor-KL (anchor_kl_coef: 0.05, symmetric JSD beta=0.5)
+#     protects tool-use-80 clarification FAR and B6 retention during RLVR.
+#
+# Launch:
+#   torchrun --nproc_per_node=1 competition/policyforge/scripts/train_trace_cispo.py \
+#     competition/policyforge/recipes/nemotron-3.5-lightning-trace-cispo.yaml \
+#     --model_name_or_path=<ephemeral_merged_checkpoint-86_dir> \
+#     --dataset=data/nemotron-clean-e1/stage2_wake_pool_96.jsonl \
+#     --anchor_dataset=data/nemotron-clean-e1/nemotron_anchor_retention.jsonl \
+#     --output_dir=runs/nemotron-stage2-trace-cispo/checkpoints
+
+# --- Model (portable clean-checkout base; override with merged checkpoint-86 export at launch) ---
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+model_revision: a9904d24bcc1d289a1950fa9d2b978c47cf903b9
+trust_remote_code: false
+pad_token: "<unk>"
+moe_balancing: none
+bf16: true
+bf16_optimizer: true
+
+# --- Parallelism & MoE ---
+expert_parallel_size: 1               # override to 8 on 8-GPU nodes
+use_grouped_gemm: true
+fp32_grad_reduce: true
+ep_lazy_loading: true
+
+# --- LoRA (compact ~35 MB Attention + Mamba-2 adapter matching Stage-1 checkpoint-86; frozen experts) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules:
+  # Attention (6/52 layers)
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  # Mamba-2 (23/52 layers; conv1d intentionally omitted)
+  - in_proj
+  - out_proj
+merge_expert_lora_on_save: false
+
+# --- Dataset (runtime-staged K=8 on-policy rollouts over stage2_wake_pool_96.jsonl) ---
+dataset: data/nemotron-clean-e1/stage2_wake_pool_96.jsonl
+tools_field: tools_json
+max_prompt_length: 1536
+max_completion_length: 1536
+remove_unused_columns: false
+
+# --- Trace-CISPO + MaxRL + KL + 0-VRAM Anchor-KL Hyperparameters ---
+policy_gradient_formulation: reinforce
+loss_type: dr_grpo
+advantage_method: z_norm
+drop_degenerate_groups: true
+best_completion_emphasis: 0.0
+trace_objective: cispo
+eps_low: 0.20
+eps_high: 0.28
+use_maxrl_advantages: true
+maxrl_eps: 1.0e-04
+kl_beta: 0.04
+initial_min_log_prob: -5.0
+min_log_prob: -5.0
+use_chunked_grpo_logprobs: true
+disable_dropout: true
+
+# Interleaved 0-VRAM Base-Logit Anchor-KL (via PEFT disable_adapter())
+anchor_dataset: data/nemotron-clean-e1/nemotron_anchor_retention.jsonl
+anchor_kl_coef: 0.05
+anchor_jsd_beta: 0.5
+anchor_temperature: 1.0
+anchor_every_n_steps: 1
+anchor_batch_size: 1
+
+# --- Training Schedule (32 completions = 4 full groups of K=8 per optimizer step) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 32
+num_train_epochs: 1.0
+learning_rate: 1.5e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.01
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Checkpointing & Logging ---
+output_dir: checkpoints/nemotron-3.5-lightning-trace-cispo
+save_strategy: epoch
+save_total_limit: 2
+save_only_model: true
+eval_strategy: "no"
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

@@ -37,8 +37,12 @@ from typing import Any, Sequence
 
 ALLOWED_GPUS: frozenset[str] = frozenset({"T4", "L4", "G4", "H100", "A100"})
 SINGLE_SHAPE_GPUS: frozenset[str] = frozenset({"L4", "G4", "H100"})
-ALLOWED_ACCOUNTS: tuple[str, ...] = ("ultra", "pro")
-ALLOWED_BUDGET_PROVIDERS: frozenset[str] = frozenset({"colab_ultra", "colab_pro", "colab"})
+REQUIRED_ACCOUNTS: tuple[str, ...] = ("ultra", "pro")
+OPTIONAL_ACCOUNTS: tuple[str, ...] = ("ultra2", "pro2", "pro3")
+ALLOWED_ACCOUNTS: tuple[str, ...] = (*REQUIRED_ACCOUNTS, *OPTIONAL_ACCOUNTS)
+ALLOWED_BUDGET_PROVIDERS: frozenset[str] = frozenset(
+    {"colab_ultra", "colab_ultra2", "colab_pro", "colab_pro2", "colab_pro3", "colab"}
+)
 
 # Conservative worst-case CU/hr upper bounds enforced before allocation.
 # If live telemetry reports a higher rate during execution, the deadline tightens dynamically.
@@ -766,13 +770,24 @@ def query_sessions(
     return parse_sessions_output(proc.stdout)
 
 
-def query_status(accounts: Sequence[str] = ALLOWED_ACCOUNTS) -> dict[str, Any]:
-    """Query usage and active sessions across one or both Colab accounts."""
+def configured_accounts(*, repo_root: Path | None = None) -> tuple[str, ...]:
+    """Return required accounts plus any optional accounts whose local ADC credential file is present."""
+    priv_dir = find_private_colab_dir(repo_root)
+    active: list[str] = list(REQUIRED_ACCOUNTS)
+    for acct in OPTIONAL_ACCOUNTS:
+        if (priv_dir / f"{acct}-adc.json").exists():
+            active.append(acct)
+    return tuple(active)
+
+
+def query_status(accounts: Sequence[str] | None = None) -> dict[str, Any]:
+    """Query usage and active sessions across configured Colab accounts."""
+    target_accounts = configured_accounts() if accounts is None else tuple(accounts)
     account_reports: dict[str, Any] = {}
     any_active = False
     any_error = False
 
-    for acct in accounts:
+    for acct in target_accounts:
         norm = validate_account(acct)
         try:
             usage = query_usage(norm)
@@ -808,8 +823,8 @@ def query_status(accounts: Sequence[str] = ALLOWED_ACCOUNTS) -> dict[str, Any]:
 
 
 def stop_all_sessions(account: str = "all", *, verify_retries: int = 3) -> dict[str, Any]:
-    """Stop all active sessions on ``ultra``, ``pro``, or ``all`` and verify 0 active assignments."""
-    targets = list(ALLOWED_ACCOUNTS) if account == "all" else [validate_account(account)]
+    """Stop all active sessions on a specific account or all configured accounts and verify 0 active assignments."""
+    targets = list(configured_accounts()) if account == "all" else [validate_account(account)]
     results: dict[str, Any] = {}
     all_clean = True
 
@@ -871,10 +886,11 @@ def setup_check(*, repo_root: Path | None = None) -> dict[str, Any]:
     """Verify CLI binaries, 0600 ADC file permissions (never reading contents or emitting ADC paths), and whoami."""
     root = (repo_root or default_repo_root()).resolve()
     priv_dir = find_private_colab_dir(root)
+    active_accounts = configured_accounts(repo_root=root)
 
     binaries: dict[str, Any] = {}
     all_ok = True
-    for name in ("colab", "colab-ultra", "colab-pro"):
+    for name in ("colab", *(f"colab-{acct}" for acct in active_accounts)):
         try:
             resolve_binary(name)
             binaries[name] = {"found": True}
@@ -883,7 +899,7 @@ def setup_check(*, repo_root: Path | None = None) -> dict[str, Any]:
             binaries[name] = {"found": False, "error": sanitize_diagnostic(str(exc))}
 
     adc_files: dict[str, Any] = {}
-    for acct in ALLOWED_ACCOUNTS:
+    for acct in active_accounts:
         adc_path = priv_dir / f"{acct}-adc.json"
         if not adc_path.exists():
             all_ok = False
@@ -906,7 +922,7 @@ def setup_check(*, repo_root: Path | None = None) -> dict[str, Any]:
             }
 
     whoami_info: dict[str, Any] = {}
-    for acct in ALLOWED_ACCOUNTS:
+    for acct in active_accounts:
         try:
             wrapper = resolve_wrapper(acct)
             proc = _run_subprocess(_colab_cmd(wrapper, ["whoami"]), timeout=30.0, env=_build_child_env())
@@ -941,10 +957,10 @@ def setup_check(*, repo_root: Path | None = None) -> dict[str, Any]:
 
 
 def resolve_budget_provider(account: str, *, repo_root: Path | None = None, override: str | None = None) -> str:
-    """Resolve the ``ctl.py`` budget provider name for ``ultra`` or ``pro``.
+    """Resolve the ``ctl.py`` budget provider name for any supported Colab account (ultra/ultra2/pro/pro2/pro3).
 
-    Restricts provider selection strictly to ``{"colab_ultra", "colab_pro", "colab"}``.
-    Prefers ``colab_ultra`` / ``colab_pro`` when registered in ``control/budget.json``
+    Restricts provider selection strictly to ``ALLOWED_BUDGET_PROVIDERS``.
+    Prefers ``colab_<account>`` when registered in ``control/budget.json``
     (or when no ``budget.json`` exists, e.g. in isolated tests), and falls back to the
     unified ``colab`` provider only when ``control/budget.json`` lacks the split key.
     """

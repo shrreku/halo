@@ -68,6 +68,7 @@ CHILD_ENV_ALLOWLIST: tuple[str, ...] = (
     "TERM",
     "GOOGLE_APPLICATION_CREDENTIALS",
     "COLAB_CLI_REQUEST_TIMEOUT",
+    "COLAB_CLI_ASSIGN_RETRIES",
 )
 
 REQUIRED_ADC_SCOPES: frozenset[str] = frozenset(

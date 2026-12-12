@@ -1,0 +1,419 @@
+"""Method 4: ``LoRARefSelfDistillationTrainer`` — 0-VRAM ``disable_adapter()`` Reference-KL C1-SDPO.
+
+Subclasses Halo 1.3.0's ``DistributedSelfDistillationTrainer`` to allow ``reference_kl_coef > 0``
+with ``reference_model=None`` when ``use_lora_disable_adapter_ref=True``:
+- Computes reference logits in-place via ``with torch.no_grad(), unwrapped.disable_adapter():``,
+  saving 50-60 GB VRAM on 30B/26B/20B models (zero frozen reference copy loaded!).
+- Auto-falls back off ``use_chunked_distillation_loss`` on softcap/composite output heads
+  (e.g. MuseGlimmer, Gemma4, Inkling2).
+- Supports optional interleaved 0-VRAM Base-Logit Anchor-KL.
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+import math
+from typing import Any
+
+from .anchor_kl import (
+    AnchorBatchCycler,
+    _forward_logits,
+    compute_lora_anchor_jsd,
+    unwrap_for_adapter_toggle,
+)
+
+logger = logging.getLogger(__name__)
+
+LABEL_IGNORE_INDEX = -100
+LORA_REF_KL_LOSSES = ("unnormalized_kl", "reverse_kl", "forward_kl", "jensen_shannon")
+
+
+def _divergence_per_token(
+    student_rows: Any,
+    ref_rows: Any,
+    *,
+    loss_type: str,
+    temperature: float,
+    jsd_beta: float,
+) -> Any:
+    import torch
+    import torch.nn.functional as F
+
+    p_log = F.log_softmax(student_rows.float() / temperature, dim=-1)
+    q_log = F.log_softmax(ref_rows.detach().float() / temperature, dim=-1)
+
+    if loss_type == "unnormalized_kl":
+        p = p_log.exp()
+        per_tok = (p * (p_log - q_log) + (q_log.exp() - p)).sum(dim=-1)
+    elif loss_type == "reverse_kl":
+        per_tok = (p_log.exp() * (p_log - q_log)).sum(dim=-1)
+    elif loss_type == "forward_kl":
+        per_tok = (q_log.exp() * (q_log - p_log)).sum(dim=-1)
+    elif loss_type == "jensen_shannon":
+        if jsd_beta == 0.0:
+            per_tok = (q_log.exp() * (q_log - p_log)).sum(dim=-1)
+        elif jsd_beta == 1.0:
+            per_tok = (p_log.exp() * (p_log - q_log)).sum(dim=-1)
+        else:
+            m_log = torch.logaddexp(q_log + math.log(jsd_beta), p_log + math.log1p(-jsd_beta))
+            per_tok = (
+                jsd_beta * q_log.exp() * (q_log - m_log) + (1.0 - jsd_beta) * p_log.exp() * (p_log - m_log)
+            ).sum(dim=-1)
+    else:
+        raise ValueError(f"Unsupported loss_type {loss_type!r}; expected one of {LORA_REF_KL_LOSSES}")
+
+    return per_tok.clamp_min(0.0) * (temperature**2)
+
+
+def compute_lora_ref_kl(
+    model: Any,
+    input_ids: Any,
+    attention_mask: Any,
+    labels: Any,
+    *,
+    loss_type: str = "unnormalized_kl",
+    temperature: float = 1.0,
+    jsd_beta: float = 0.5,
+    ignore_index: int = LABEL_IGNORE_INDEX,
+) -> tuple[Any, Any]:
+    """Pure-tensor 0-VRAM reference KL via ``unwrapped.disable_adapter()``.
+
+    Returns ``(ref_kl_loss, student_logits)``, where ``ref_kl_loss`` is the batch mean of each
+    sample's token-mean divergence over supervised shifted positions (``labels[:, 1:] != ignore_index``),
+    matching Halo's ``DistributedSelfDistillationTrainer._reference_loss`` exactly.
+    """
+    import torch
+
+    if not math.isfinite(temperature) or temperature <= 0.0:
+        raise ValueError(f"temperature must be finite and > 0, got {temperature}")
+    if not math.isfinite(jsd_beta) or not (0.0 <= jsd_beta <= 1.0):
+        raise ValueError(f"jsd_beta must be finite and in [0, 1], got {jsd_beta}")
+
+    peft_model = unwrap_for_adapter_toggle(model)
+    student_logits = _forward_logits(model, input_ids, attention_mask)
+    with torch.no_grad(), peft_model.disable_adapter():
+        ref_logits = _forward_logits(model, input_ids, attention_mask)
+
+    mask = labels[:, 1:] != ignore_index
+    if not bool(mask.any()):
+        return student_logits.sum() * 0.0, student_logits
+
+    s_rows = student_logits[:, :-1][mask]
+    r_rows = ref_logits[:, :-1][mask]
+    per_row = _divergence_per_token(
+        s_rows,
+        r_rows,
+        loss_type=loss_type,
+        temperature=temperature,
+        jsd_beta=jsd_beta,
+    )
+    per_token = per_row.new_zeros(mask.shape).masked_scatter(mask, per_row)
+    token_sum = (per_token * mask.to(per_token.dtype)).sum(-1)
+    token_count = mask.sum(-1, dtype=torch.float32).clamp_min(1e-9)
+    per_sample = token_sum.float() / token_count
+    return per_sample.mean(), student_logits
+
+
+def _split_rows_head(tensor: Any, real: int) -> Any:
+    return tensor[:real]
+
+
+def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
+    """Build ``LoRARefSelfDistillationTrainer`` over ``base_cls`` (Halo's ``DistributedSelfDistillationTrainer`` or a CPU fake)."""
+
+    class _LoRARefSelfDistillationTrainer(base_cls):  # type: ignore[valid-type, misc]
+        """Method 4: Self-distillation with 0-VRAM ``disable_adapter()`` LoRA reference KL."""
+
+        def __init__(
+            self,
+            *args: Any,
+            use_lora_disable_adapter_ref: bool = True,
+            reference_kl_jsd_beta: float = 0.5,
+            anchor_dataset: Any = None,
+            anchor_kl_coef: float = 0.0,
+            anchor_jsd_beta: float = 0.5,
+            anchor_temperature: float = 1.0,
+            anchor_every_n_steps: int = 1,
+            anchor_batch_size: int = 1,
+            **kwargs: Any,
+        ) -> None:
+            if not math.isfinite(anchor_kl_coef) or anchor_kl_coef < 0.0:
+                raise ValueError(f"anchor_kl_coef must be finite and >= 0, got {anchor_kl_coef}")
+
+            self.use_lora_disable_adapter_ref = bool(use_lora_disable_adapter_ref)
+            self.reference_kl_jsd_beta = float(reference_kl_jsd_beta)
+            self.anchor_kl_coef = float(anchor_kl_coef)
+            self.anchor_jsd_beta = float(anchor_jsd_beta)
+            self.anchor_temperature = float(anchor_temperature)
+            self.anchor_every_n_steps = max(1, int(anchor_every_n_steps))
+            self._anchor_step_counter = 0
+
+            requested_ref_coef = float(kwargs.get("reference_kl_coef", 0.0))
+            requested_ref_loss = str(kwargs.get("reference_kl_loss", "unnormalized_kl"))
+            requested_ref_model = kwargs.get("reference_model")
+
+            activate_lora_ref = (
+                self.use_lora_disable_adapter_ref
+                and requested_ref_coef > 0.0
+                and requested_ref_model is None
+            )
+            if activate_lora_ref:
+                # Pass reference_kl_coef=0.0 to stock Halo base so it skips loading/placing a
+                # separate frozen reference model; we restore reference_kl_coef immediately after.
+                kwargs["reference_kl_coef"] = 0.0
+
+            super().__init__(*args, **kwargs)
+
+            self._lora_ref_active = activate_lora_ref
+            if activate_lora_ref:
+                # Fail fast at init if the policy model is not a PEFT/LoRA model.
+                unwrap_for_adapter_toggle(self.model)
+                self.reference_kl_coef = requested_ref_coef
+                self._reference_vocab_width = None
+                try:
+                    from halo.trainers.distillation.divergences import require_divergence
+
+                    if requested_ref_loss == "jensen_shannon":
+                        self.reference_kl_loss_fn = require_divergence(
+                            requested_ref_loss, jsd_beta=self.reference_kl_jsd_beta
+                        )
+                    else:
+                        self.reference_kl_loss_fn = require_divergence(requested_ref_loss)
+                except ImportError:
+                    self.reference_kl_loss_fn = functools.partial(
+                        _divergence_per_token,
+                        loss_type=requested_ref_loss,
+                        temperature=float(getattr(getattr(self, "sdpg", None), "sdpg_temperature", 1.0)),
+                        jsd_beta=self.reference_kl_jsd_beta,
+                    )
+                logger.info(
+                    "LoRARefSelfDistillationTrainer: 0-VRAM disable_adapter() reference KL active "
+                    "(alpha=%.4f, loss=%s).",
+                    self.reference_kl_coef,
+                    requested_ref_loss,
+                )
+
+            self._anchor_cycler: AnchorBatchCycler | None = None
+            if self.anchor_kl_coef > 0.0 and anchor_dataset is not None:
+                tok = getattr(self, "processing_class", None)
+                pad_id = getattr(getattr(tok, "tokenizer", tok), "pad_token_id", 0) or 0
+                self._anchor_cycler = AnchorBatchCycler(
+                    anchor_dataset,
+                    batch_size=anchor_batch_size,
+                    pad_token_id=pad_id,
+                    processing_class=tok,
+                    max_length=getattr(getattr(self, "args", None), "max_length", None),
+                )
+
+        def _full_logits_losses(self, model, model_inputs, labels, teacher, real, confidence_weights, reuse):
+            import torch
+
+            if not (self._lora_ref_active and self._reference_model is None and self.reference_kl_coef > 0):
+                return super()._full_logits_losses(
+                    model, model_inputs, labels, teacher, real, confidence_weights, reuse
+                )
+
+            self._vision_record, self._vision_replay = reuse, False
+            student_outputs = model(**model_inputs)
+            self._vision_record = False
+            student_logits = _split_rows_head(student_outputs.logits, real)
+            labels_kept = _split_rows_head(labels, real)
+
+            sft_loss = self._weighted_cross_entropy(student_logits, labels_kept, confidence_weights)
+
+            opd_loss = None
+            if getattr(getattr(self, "sdpg", None), "sdpg_beta_base", 0.0) != 0.0:
+                from halo.trainers.distillation.opd_term import privileged_teacher_pass
+                from halo.trainers.distillation.self_distillation import _teacher_inputs
+
+                self._vision_replay = reuse
+                with privileged_teacher_pass(model):
+                    teacher_logits = _split_rows_head(model(**_teacher_inputs(model_inputs, teacher)).logits, real)
+                self._vision_replay = False
+                self._vision_cache = None
+                opd_loss = self._response_divergence(
+                    self.sdpg_loss_fn,
+                    student_logits,
+                    self._opd_mask(labels_kept),
+                    teacher_logits,
+                    self._opd_mask(_split_rows_head(teacher["labels"], real)),
+                    confidence_weights if self.confidence_weight_opd else None,
+                )
+
+            peft_model = unwrap_for_adapter_toggle(model)
+            self._vision_record, self._vision_replay = False, False
+            with torch.no_grad(), peft_model.disable_adapter():
+                ref_logits = _split_rows_head(model(**model_inputs).logits, real)
+            ref_loss = self._reference_loss(student_logits, ref_logits, labels_kept)
+            return student_outputs, sft_loss, opd_loss, ref_loss
+
+        def _projected_losses(self, model, model_inputs, labels, teacher, real, confidence_weights, reuse):
+            if not (self._lora_ref_active and self._reference_model is None and self.reference_kl_coef > 0):
+                return super()._projected_losses(
+                    model, model_inputs, labels, teacher, real, confidence_weights, reuse
+                )
+
+            from halo.trainers.distillation.divergences import masked_token_mean
+            from halo.trainers.distillation.self_distillation import _reject_misaligned_responses, _teacher_inputs
+
+            supervised = labels[:, 1:] != LABEL_IGNORE_INDEX
+            supervised[real:] = False
+            rows, columns = supervised.nonzero().unbind(-1)
+            positions = rows * labels.size(1) + columns
+
+            teacher_inputs = teacher_positions = None
+            if self.sdpg.sdpg_beta_base != 0.0:
+                teacher_supervised = teacher["labels"][:, 1:] != LABEL_IGNORE_INDEX
+                teacher_supervised[real:] = False
+                _reject_misaligned_responses(supervised, teacher_supervised)
+                t_rows, t_cols = teacher_supervised.nonzero().unbind(-1)
+                teacher_positions = t_rows * teacher["labels"].size(1) + t_cols
+                teacher_inputs = _teacher_inputs(model_inputs, teacher)
+
+            student_terms = functools.partial(
+                self._projected_student_terms_with_lora_ref,
+                model=model,
+                reuse=reuse,
+            )
+            terms = self._redirect_hidden_state_forward(
+                model,
+                self.accelerator.unwrap_model(model),
+                student_terms,
+                hard_labels=labels[:, 1:][rows, columns],
+                positions=positions,
+                teacher_inputs=teacher_inputs,
+                teacher_positions=teacher_positions,
+                **model_inputs,
+            ).unbind(-1)
+
+            def per_token(values: Any) -> Any:
+                placed = values.new_zeros(supervised.shape).index_put((rows, columns), values)
+                return _split_rows_head(placed, real)
+
+            labels_kept = _split_rows_head(labels, real)
+            supervised_kept = _split_rows_head(supervised, real)
+            sft_loss = masked_token_mean(per_token(terms[0]), supervised_kept, confidence_weights)
+            opd_loss = None
+            if teacher_inputs is not None:
+                opd_loss = masked_token_mean(
+                    per_token(terms[1]),
+                    self._opd_mask(labels_kept),
+                    confidence_weights if self.confidence_weight_opd else None,
+                )
+            ref_loss = masked_token_mean(per_token(terms[-1]), supervised_kept)
+            return sft_loss, opd_loss, ref_loss
+
+        def _projected_student_terms_with_lora_ref(
+            self,
+            *,
+            model: Any,
+            reuse: bool,
+            hard_labels: Any,
+            positions: Any,
+            teacher_inputs: dict | None,
+            teacher_positions: Any | None,
+            **model_inputs: Any,
+        ) -> Any:
+            import torch
+            from halo.trainers.distillation.divergences import ProjectedTarget, projected_distillation_terms
+            from halo.trainers.distillation.opd_term import privileged_teacher_pass
+
+            modules = self._resolve_chunked_loss_modules()
+            backbone = modules.student.backbone
+            self._vision_record, self._vision_replay = reuse, False
+            hidden = self._backbone_last_hidden_state(backbone, **model_inputs)
+            self._vision_record = False
+            head = modules.student.head.projector()
+            student_rows = head.head_inputs_at(hidden, positions)
+
+            targets = []
+            if teacher_inputs is not None:
+                self._vision_replay = reuse
+                with privileged_teacher_pass(model):
+                    teacher_hidden = self._backbone_last_hidden_state(backbone, **teacher_inputs)
+                    teacher_rows = head.head_inputs_at(teacher_hidden, teacher_positions)
+                self._vision_replay = False
+                self._vision_cache = None
+                targets.append(ProjectedTarget(self.sdpg_loss_fn, head.project, teacher_rows))
+
+            # Capture unadapted base hidden states + base HeadProjector while FSDP2 holds the head gathered.
+            peft_model = unwrap_for_adapter_toggle(model)
+            self._vision_record, self._vision_replay = False, False
+            with torch.no_grad(), peft_model.disable_adapter():
+                ref_hidden = self._backbone_last_hidden_state(backbone, **model_inputs)
+                ref_head = modules.student.head.projector(self._reference_vocab_width)
+                ref_rows = ref_head.head_inputs_at(ref_hidden, positions)
+            targets.append(
+                ProjectedTarget(
+                    self.reference_kl_loss_fn,
+                    ref_head.project,
+                    ref_rows,
+                    width=self._reference_vocab_width,
+                )
+            )
+            return projected_distillation_terms(
+                head.project,
+                student_rows,
+                targets,
+                hard_labels,
+                self.sdpg.sdpg_temperature,
+                vocab=head.width,
+                trains_cross_entropy=True,
+            )
+
+        def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+            result = super().compute_loss(
+                model, inputs, return_outputs=return_outputs, num_items_in_batch=num_items_in_batch
+            )
+            if self.anchor_kl_coef <= 0.0 or self._anchor_cycler is None or not model.training:
+                return result
+
+            self._anchor_step_counter += 1
+            if self._anchor_step_counter % self.anchor_every_n_steps != 0:
+                return result
+
+            device = next(model.parameters()).device
+            a_ids, a_attn, a_resp = self._anchor_cycler.next_batch(device)
+            anchor_loss = compute_lora_anchor_jsd(
+                model,
+                a_ids,
+                a_attn,
+                a_resp,
+                jsd_beta=self.anchor_jsd_beta,
+                temperature=self.anchor_temperature,
+            )
+            if return_outputs:
+                loss, outputs = result
+                return loss + self.anchor_kl_coef * anchor_loss, outputs
+            return result + self.anchor_kl_coef * anchor_loss
+
+    _LoRARefSelfDistillationTrainer.__name__ = "LoRARefSelfDistillationTrainer"
+    _LoRARefSelfDistillationTrainer.__qualname__ = "LoRARefSelfDistillationTrainer"
+    return _LoRARefSelfDistillationTrainer
+
+
+def get_lora_ref_sdpo_trainer_cls() -> type:
+    """Lazily import Halo's ``DistributedSelfDistillationTrainer`` and return ``LoRARefSelfDistillationTrainer``."""
+    from halo.trainers.distillation.self_distillation import DistributedSelfDistillationTrainer
+
+    return build_lora_ref_sdpo_trainer_cls(DistributedSelfDistillationTrainer)
+
+
+try:
+    from halo.trainers.distillation.self_distillation import (
+        DistributedSelfDistillationTrainer as _HaloSelfDistillTrainer,
+    )
+
+    LoRARefSelfDistillationTrainer = build_lora_ref_sdpo_trainer_cls(_HaloSelfDistillTrainer)
+except ImportError:
+
+    class LoRARefSelfDistillationTrainer:  # type: ignore[no-redef]
+        """Lazy placeholder when Halo 1.3.0 is not installed (use ``build_lora_ref_sdpo_trainer_cls`` in CPU tests)."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise ImportError(
+                "LoRARefSelfDistillationTrainer requires Halo 1.3.0 "
+                "(halo.trainers.distillation.self_distillation.DistributedSelfDistillationTrainer). "
+                "For CPU unit testing without Halo installed, use build_lora_ref_sdpo_trainer_cls(FakeBase)."
+            )

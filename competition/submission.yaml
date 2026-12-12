@@ -11,32 +11,38 @@ description: >-
   PolicyForge compiles each version of an amended written policy once into an executable
   restricted-Python decide(case) rule without seeing evaluation cases, then executes both
   versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). We train
-  Qwen3-4B-Instruct-2507 in Halo using length-normalized SMPO with a chosen-only CE anchor over
-  execution-verified preferences from PF-RealWorld (eCFR, Catala, OPA, Firecrawl/Tavily
-  facts-only web derivatives, CC0 blueprints; NYPL rows withheld) and our C1-verified
-  multi-teacher pool (11,641 open-weight programs across Nebius, Baseten, and OpenRouter).
-  TODO-FINAL ROUND3-HF adds the final matched-environment three-seed B1 headline and B6 retention.
-base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
+  Qwen3-4B-Instruct-2507 in Halo 1.3.0 using length-normalized SMPO with a chosen-only CE
+  anchor over execution-verified preferences from PF-RealWorld (eCFR, Catala, OPA, facts-only
+  web derivatives, CC0 blueprints; NYPL rows withheld) and our C1-verified open-weight
+  multi-teacher pool, verified against the 22-suite evaluation firewall.
+  TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment three-seed B1, B6, and
+  Tool-Use-80 retention metrics.
+base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 run:
-  command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-hf/evaluator/scripts/submission_eval.py; fi; exec python \"$script\" smoke --root /tmp/policyforge-ft-hf --arm tuned \"$@\"' policyforge"
+  command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-hf/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec env HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python \"$script\" smoke --root /tmp/policyforge-ft-hf --arm tuned --engine \"$eng\" \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: null # TODO-FINAL ROUND3-HF fills measured smoke runtime in minutes
+  minutes: null # TODO-FINAL [PENDING_FINAL_LOCK] measured smoke runtime in minutes
 result:
   metric: Family-macro B1 four-decision pair success across three fresh dev seeds
   unit: fraction
-  baseline: null # TODO-FINAL ROUND3-HF matched-env base 3-seed mean
-  value: null # TODO-FINAL ROUND3-HF matched-env final adapter 3-seed mean
+  baseline: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env base 3-seed mean
+  value: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env final adapter 3-seed mean
   repeats: 3
-  seed: null # TODO-FINAL ROUND3-HF training seed of selected adapter
+  seed: null # TODO-FINAL [PENDING_FINAL_LOCK] training seed of selected adapter
   conditions: >-
-    Eval seeds 303, 101, 202; 120 fresh dev and 48 fresh dev-hard amendments per seed; greedy
-    zero-shot vLLM decoding on public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0, batch 8,
-    1,024-token cap. Fixed sealed Screen v2 (24 amendments, 192 pairs), Real-statutes (17
-    amendments, 119 pairs), and B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro) run once per arm.
-    TODO-FINAL ROUND3-HF fills matched-environment numbers and confirming seed.
-  points: [] # TODO-FINAL ROUND3-HF adds per-seed dev, dev-hard, screen-v2, real-statutes, B6, and PolicyCompiler points
+    Fresh dev (120 amendments/seed) and fresh dev-hard (48 amendments/seed) run on 3 seeds
+    (303, 101, 202); fixed sealed Screen v2 (24 amendments, 192 pairs), Real-statutes (17
+    amendments, 119 pairs), B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro), and Tool-Use-80 (80
+    items) run once deterministically per arm. Matched offline greedy zero-shot decoding
+    (HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1, --no-prefix-caching / enable_prefix_caching=False,
+    batch 8, 1,024-token cap) in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 (vLLM eval
+    container; separate from public.ecr.aws/whitecircle/halo:blackwell-1.3.0 training container,
+    where run.command falls back cleanly to --engine transformers). One-shot fresh_blind_v3
+    evaluation is kept strictly separate in scripts/eval_fresh_blind.py.
+    TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment scores and confirming seed.
+  points: [] # TODO-FINAL [PENDING_FINAL_LOCK] per-seed dev, dev-hard, screen-v2, real-statutes, B6, Tool-Use-80, and PolicyCompiler points
 optimization:
   category: ''
   dataset: ''
@@ -44,16 +50,15 @@ optimization:
   dataset_reason: ''
   post: ''
 finetune:
-  checkpoint: "TODO-FINAL publish selected Round 3 Qwen3-4B adapter on Hugging Face with immutable 40-char revision"
+  checkpoint: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face adapter repo and immutable 40-char revision"
   recipe: competition/policyforge/recipes/qwen3-4b-smpo-lora.yaml
   command: >-
-    TODO-FINAL confirm final Round 3 Halo SMPO launch command (seed, lr, epochs, dataset file);
-    pilot reference: torchrun --nproc_per_node=1 scripts/training/preference/smpo.py
+    torchrun --nproc_per_node=1 scripts/training/preference/smpo.py
     competition/policyforge/recipes/qwen3-4b-smpo-lora.yaml
     --dataset=/tmp/policyforge-ft-hf/train.jsonl --output_dir=/tmp/policyforge-ft-hf/checkpoints
     --report_to=none --attn_implementation=sdpa --learning_rate=2e-5 --num_train_epochs=2
     --seed=101 --data_seed=101
-  dataset: "TODO-FINAL public Hugging Face dataset ID and immutable revision for PF-RealWorld (NYPL-free) + teacher-pool-verified"
+  dataset: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face dataset ID and immutable 40-char revision"
   dataset_code: competition/policyforge/policyforge/data_factory/cli.py
   generated_with:
   - "Local: Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554"
@@ -77,38 +82,33 @@ finetune:
   - "OpenRouter: deepseek/deepseek-v4.1-flash"
   - "OpenRouter: qwen/qwen4-35b-a3b"
   - "OpenRouter: xiaomi/mimo-v2.6-flash"
-  eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf"
+  eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf --arm both --suite core --seeds 303 101 202 --engine vllm"
   eval_data: >-
-    Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world;
-    sealed screen-v2 (24 amendments) and real-statutes-eval (17 amendments) under
-    competition/policyforge/fixtures; pinned B6 slices (42 strict IFEval, 200 GSM8K, 200
-    MMLU-Pro) under competition/policyforge/fixtures/b6-dev.
-  post: "TODO-FINAL public X post URL linking to the public writeup"
+    Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world
+    across seeds 303, 101, 202; sealed screen-v2 (24 amendments) and real-statutes-eval (17
+    amendments) under competition/policyforge/fixtures; pinned B6 slices (42 strict IFEval,
+    200 GSM8K, 200 MMLU-Pro) under competition/policyforge/fixtures/b6-dev; offline Tool-Use-80
+    via competition/policyforge/scripts/eval_tool_use.py.
+  post: "TODO-FINAL [PENDING_FINAL_LOCK] public X post URL linking to the public writeup"
 partner:
   used: >-
-    Modal ($151.21 settled across 189 ledger entries as of Dec 9): Halo LoRA smokes, Qwen3-4B
-    SFT (E1), offline GRPO (E4), DPO/RFT sweeps, NYPL-free SMPO release retrain and L40S
-    replays, Glimmer online GRPO and evals, and multi-seed vLLM runs. Nebius Token Factory
-    ($71.22 settled, 19 entries): PF-RealWorld consensus, gpt-oss-120b surgical repair, and
-    5,568 C1-verified open-weight teacher programs. Baseten ($34.16 settled, 11 entries):
-    open-weight DeepSeek/Kimi/Beam teacher inference and 4,193 C1-verified teacher programs.
-    OpenRouter ($4.70 settled, 8 entries): compile-once baselines and 1,880 C1-verified
-    open-weight teacher programs. Firecrawl (150 credits settled, paired with Tavily 30
-    credits): real public-sector policy scraping (Maine and Phoenix facts-only derivatives
-    retained; NYPL withheld). Hugging Face Jobs (95.06 credits settled, 96 entries) ran
-    1xRTX 6000 PRO Qwen3-4B DPO/RFT/SDPO/SMPO training and evals. Daytona was not used. White
-    Circle ran only small feasibility probes ($0.00 settled; not claimed in partner_tracks).
-    TODO-FINAL reconcile final Round 3 ledger totals before freeze.
-  url: "TODO-FINAL public writeup URL on Hugging Face Space or Lovable"
+    Modal (Halo LoRA smokes, SFT, GRPO/DPO/RFT/SMPO sweeps, and matched offline vLLM
+    evaluations), Nebius Token Factory (open-weight consensus, surgical repair, and
+    C1-verified teacher programs), Baseten (open-weight DeepSeek/Kimi/Beam teacher
+    inference), OpenRouter (open-weight teacher breadth), Firecrawl (real public-sector
+    policy sourcing, facts-only derivatives retained, NYPL withheld), and Hugging Face Jobs
+    (1xRTX 6000 PRO Halo SMPO/DPO/RFT/SDPO training and evals). Final reconciled spend
+    ledger updated at lock.
+  url: "TODO-FINAL [PENDING_FINAL_LOCK] public writeup URL on Hugging Face Space or Lovable"
   video: ''
 final_review: false
-trajectories: [] # TODO-FINAL upload scrubbed trajectories archive (built via scripts/export_trajectories.py) and link here
+trajectories: [] # Kept empty until sanitized export is explicitly verified and owner-approved
 builds_on:
-- "White Circle Halo SMPO trainer and Qwen3 model support (https://github.com/whitecircle/halo)"
+- "White Circle Halo 1.3.0 SMPO trainer and Qwen3 model support (https://github.com/whitecircle/halo)"
 - "Qwen/Qwen3-4B-Instruct-2507 at revision cdbee75f17c01a7cc42f958dc650907174af0554 (https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507)"
 - "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6/DeonticBench/PolicyCompiler evaluation benchmarks credited in the PF-RealWorld dataset card"
-writeup: "TODO-FINAL public Hugging Face Space or Lovable writeup URL"
-artifacts: [] # TODO-FINAL add committed/public evidence paths for Round 3 matched 3-seed evaluation
+writeup: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face Space or Lovable writeup URL"
+artifacts: [] # TODO-FINAL [PENDING_FINAL_LOCK] add committed/public evidence paths and fresh_blind_v3 receipt
 agents:
 - name: Claude Code
   model: Claude Opus / Sonnet
@@ -117,30 +117,34 @@ agents:
 - name: Antigravity
   model: Gemini 4 Neon
 notes: >-
-  Pilot SMPO 101 ep1 (checkpoint-98) lifted 3-seed dev B1 from 0.8080 to 0.8623, Screen v2 from
-  0.307 to 0.370, Real-statutes from 0.876 to 0.913, and dev-hard from 0.239 to 0.271 while
-  holding B6, whereas unnormalized sigmoid DPO crashed dev-hard (0.239->0.062) and filtered SFT
-  regressed Screen v2 (0.307->0.214). The NYPL-free release retrain (checkpoint-97) was held
-  after conflicting Screen v2 outcomes (0.3125 combined vs 0.3802 standalone) and canceled L40S
-  replays. Cross-project honest negatives: 2xH200 Halo online GRPO failed the OOD transfer gate
-  on Glimmer (Screen v2 0.786->0.745), and Ministral-3-8B failed to beat base 0.401 across five
-  methods. TODO-FINAL ROUND3-HF confirms final NYPL-free teacher-pool SMPO checkpoint, SHA-256,
-  matched 3-seed scores, runtime, and evidence paths; team lead sets trajectories, writeup, X
-  post, and final_review: true.
+  Base commit d18283633f241412d888c2d9a3c3858698be38bd is the final Halo 1.3.0 commit on
+  halo/competition prior to the 1.3.1 merge (a04216a6), keeping zero out-of-scope diffs
+  outside competition/. Training runs in public.ecr.aws/whitecircle/halo:blackwell-1.3.0;
+  matched offline vLLM evaluation runs in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0
+  with --no-prefix-caching (enable_prefix_caching=False) and HF_HUB_OFFLINE=1 (and
+  run.command cleanly selects --engine transformers if launched inside a container without
+  vLLM). Honest negatives (sigmoid DPO dev-hard collapse, filtered SFT Screen v2 drop,
+  C1-vs-WC mixed tradeoffs) are reported alongside gains.
 limitations: >-
   C1 execution verifies agreement on finite sampled witnesses rather than formal program
   equivalence. B1 balances changed and unchanged pairs and does not estimate real production
-  reopening rates. Dev seeds resample synthetic inputs for one trained checkpoint; fixed suites
-  provide one greedy observation per arm. Remaining Qwen3-4B errors concentrate in multi-clause
-  precedence, unit conversions, and inclusive boundaries. Matched base/tuned evaluation requires
-  the pinned public vLLM 0.32.0 Halo image on one GPU backend.
+  reopening rates. Fresh dev and dev-hard seeds resample synthetic inputs for one trained
+  checkpoint; fixed suites (screen-v2, real-statutes, B6, Tool-Use-80) run once
+  deterministically per arm. Matched base/tuned vLLM evaluation requires
+  public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 with --no-prefix-caching on one GPU
+  backend.
 extra:
   model: "Qwen/Qwen3-4B-Instruct-2507"
   model_revision: "cdbee75f17c01a7cc42f958dc650907174af0554"
   training_image: "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
+  eval_command_transformers_fallback: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf --arm both --suite core --seeds 303 101 202 --engine transformers"
+  blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
+  fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"
+  fresh_blind_v3_suite_seal: "cb5d0b68f22e4769565bf0847fc9f14d0ff64e65c32f13596a6a6fb5511696e9"
+  fresh_blind_v3_receipt: "TODO-FINAL [PENDING_FINAL_LOCK] attach one-shot fresh_blind_v3 paired receipt after prospective lock"
   stage_training_command: "python competition/policyforge/scripts/submission_eval.py stage-training --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-hf"
   base_setup_command: "python competition/policyforge/scripts/submission_eval.py bundle --root /tmp/policyforge-ft-hf"
-  fixture_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf --fixture"
+  fixture_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf --arm both --suite core --seeds 303 101 202 --fixture"
   data_export: "competition/policyforge/scripts/export_pf_realworld.py"
   release_check: "python competition/policyforge/scripts/check_submission.py"

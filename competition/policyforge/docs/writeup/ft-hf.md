@@ -75,7 +75,7 @@ We systematically compared five post-training objectives on pinned `Qwen/Qwen3-4
 
 ## Reproduction and artifacts
 
-- **Public fork branch**: **TODO-FINAL** (`sub/ft-hf` on direct public fork of `whitecircle/halo`, descending from `db5cca3f2f529557a50dc9c76d116469dfbbdb32`).
+- **Public fork branch**: **TODO-FINAL** (`sub/ft-hf` on direct public fork of `whitecircle/halo`, descending from `d18283633f241412d888c2d9a3c3858698be38bd`).
 - **Base model**: `Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554`
 - **Public adapter**: **TODO-FINAL** (`https://huggingface.co/shreku/...` + immutable 40-char commit SHA + `adapter_model.safetensors` SHA-256).
 - **Public dataset**: **TODO-FINAL** (`https://huggingface.co/datasets/shreku/pf-realworld-policyforge` + immutable commit SHA; see [PF-RealWorld dataset card](dataset-card.md)).

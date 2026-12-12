@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import html
 import json
 import math
 import re
@@ -33,6 +34,48 @@ _MISTRAL_CALLS = re.compile(r"\[TOOL_CALLS\]\s*(.+)", re.DOTALL)
 _MISTRAL_NAMED = re.compile(r"([A-Za-z_][A-Za-z0-9_.-]*)\s*\[ARGS\]\s*(\{.*\})", re.DOTALL)
 _JSON_FENCE = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.DOTALL | re.IGNORECASE)
 _TOOL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+_JSON_INT_RE = re.compile(r"-?(?:0|[1-9][0-9]*)")
+_JSON_FLOAT_RE = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+(?:[eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)")
+_QWEN_FN_OPEN = re.compile(r"<function=(?P<name>[^>\r\n]*)>")
+_QWEN_PARAM_OPEN = re.compile(r"<parameter=(?P<name>[^>\r\n]*)>")
+_ATEM_CALLS_OPEN = re.compile(r"<atem:function_calls\s*>")
+_ATEM_INVOKE_OPEN = re.compile(
+    r"""<atem:invoke\s+name\s*=\s*(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)')\s*(?P<self>/?)>"""
+)
+_ATEM_PARAM_OPEN = re.compile(
+    r"""<atem:parameter\s+name\s*=\s*(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)')\s*(?P<self>/?)>"""
+)
+_CDATA_RE = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.DOTALL)
+_MUSE_STRUCTURED_INITIAL = re.compile(
+    r"(?:(?:<\|eom\|>|<\|eot\|>)?<\|start\|>(?P<role>[^<\s]+)[ \t]+)?"
+    r"to=(?P<recipient>[A-Za-z_][A-Za-z0-9_.-]*)[ \t]*<\|message\|>"
+)
+_MUSE_STRUCTURED_NEXT = re.compile(
+    r"[ \t\r\n]*<\|start\|>(?P<role>[^<\s]+)(?:[ \t]+(?P<rest>[^<\r\n]*))?<\|message\|>"
+)
+_MUSE_TERMINATOR = re.compile(r"<\|(?:eom|eot|endoftext)\|>")
+_MUSE_RECIP_RE = re.compile(r"(?:^|\s)to=([A-Za-z_][A-Za-z0-9_.-]*)")
+_MUSE_STRIPPED_INIT = re.compile(
+    r"^to=(?:"
+    r"(?P<tool>[A-Za-z_][A-Za-z0-9_.-]*)[ \t\r\n]*(?=<atem\b)"
+    r"|(?P<chan>self|user|commentary)"
+    r")"
+)
+_MUSE_STRIPPED_NEXT = re.compile(
+    r"assistant[ \t]+to=(?:"
+    r"(?P<tool>[A-Za-z_][A-Za-z0-9_.-]*)[ \t\r\n]*(?=<atem\b)"
+    r"|(?P<chan>self|user|commentary)"
+    r")"
+)
+_MALFORMED_CALL_PREFIX = re.compile(
+    r"^(?:<tool_call\b|<function=|<atem:function_calls\b|<atem:invoke\b)",
+    re.IGNORECASE,
+)
+_MALFORMED_QWEN_INLINE = re.compile(r"<function=[^>\r\n]*>.*<parameter=", re.DOTALL)
+_MALFORMED_ATEM_INLINE = re.compile(
+    r"<atem:function_calls\b.*<atem:invoke\b|<atem:invoke\b.*<atem:parameter\b",
+    re.DOTALL,
+)
 _HARMONY_HEADER_META = r"(?:<\|(?:channel|constrain)\|>|[^<\r\n])*"
 _HARMONY_INITIAL_MSG_HEADER = re.compile(
     r"(?:(?:<\|end\|>)?<\|start\|>(?P<role>[^<\s]+)|(?=<\|channel\|>)|(?=to=functions\.))"
@@ -849,41 +892,71 @@ def _normalize_call_obj(obj: Any) -> dict[str, Any] | None:
     return {"name": name.strip(), "arguments": args}
 
 
-def parse_tool_calls(reply: str) -> list[dict[str, Any]]:
-    """Extract structured tool calls from native Qwen/Mistral/Llama/Gemma-4/Harmony/JSON replies."""
+def parse_tool_calls(
+    reply: str,
+    *,
+    schemas: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Extract structured tool calls from Qwen-XML/Muse-ATEM/Mistral/Llama/Gemma-4/Harmony/JSON replies."""
     text = reply.strip()
     if not text:
         return []
 
-    # 0. Structured OpenAI Harmony framing (<|channel|>, <|start|>, to=functions.*<|message|>)
-    is_harmony, harmony_calls, final_body = _parse_harmony_structured(text)
-    if is_harmony:
-        if harmony_calls:
-            return harmony_calls
-        # Never mine draft tool calls or JSON examples from hidden analysis channels.
-        if not final_body or not final_body.strip():
+    # 0a. Structured Muse ATEM framing (to=self<|message|>...<|eom|><|start|>assistant to=...<|message|>...<|eot|>)
+    is_muse_struct, muse_struct_calls, muse_user_body = _parse_muse_structured(text, schemas=schemas)
+    if is_muse_struct:
+        if muse_struct_calls:
+            return muse_struct_calls
+        if not muse_user_body or not muse_user_body.strip():
             return []
-        text = final_body.strip()
+        text = muse_user_body.strip()
     else:
-        stripped_final = _extract_stripped_harmony_final(text)
-        if stripped_final is not None:
-            text = stripped_final
-            if not text:
+        # 0b. Structured OpenAI Harmony framing (<|channel|>, <|start|>, to=functions.*<|message|>)
+        is_harmony, harmony_calls, final_body = _parse_harmony_structured(text)
+        if is_harmony:
+            if harmony_calls:
+                return harmony_calls
+            # Never mine draft tool calls or JSON examples from hidden analysis channels.
+            if not final_body or not final_body.strip():
                 return []
-        elif text.startswith("analysis"):
-            m_asst = _HARMONY_STRIPPED_ASSISTANT_CALL.search(text)
-            if m_asst is not None:
-                text = text[m_asst.start() :]
+            text = final_body.strip()
+        else:
+            # 0c. Stripped-token Muse framing (to=self...assistant to=<tool|user>...)
+            is_muse_stripped, muse_stripped_calls, muse_stripped_user = _parse_muse_stripped(text, schemas=schemas)
+            if is_muse_stripped:
+                if muse_stripped_calls:
+                    return muse_stripped_calls
+                if not muse_stripped_user or not muse_stripped_user.strip():
+                    return []
+                text = muse_stripped_user.strip()
+            else:
+                # 0d. Stripped-token Harmony framing
+                stripped_final = _extract_stripped_harmony_final(text)
+                if stripped_final is not None:
+                    text = stripped_final
+                    if not text:
+                        return []
+                elif text.startswith("analysis"):
+                    m_asst = _HARMONY_STRIPPED_ASSISTANT_CALL.search(text)
+                    if m_asst is not None:
+                        text = text[m_asst.start() :]
 
     calls: list[dict[str, Any]] = []
 
-    # 1. <tool_call>...</tool_call> blocks
+    # 1. <tool_call>...</tool_call> blocks (JSON, Qwen XML, or Muse ATEM XML)
     tagged = _TOOL_CALL_TAG.findall(text)
     if tagged:
         for block in tagged:
             try:
                 parsed = json.loads(block)
             except ValueError:
+                xml_calls = _parse_qwen_xml_calls(block, schemas=schemas)
+                if xml_calls:
+                    calls.extend(xml_calls)
+                else:
+                    atem_calls = _parse_atem_calls(block, schemas=schemas)
+                    if atem_calls:
+                        calls.extend(atem_calls)
                 continue
             items = parsed if isinstance(parsed, list) else [parsed]
             for item in items:
@@ -916,21 +989,7 @@ def parse_tool_calls(reply: str) -> list[dict[str, Any]]:
                 except ValueError:
                     pass
 
-    # 3. Fenced JSON code blocks
-    for block in _JSON_FENCE.findall(text):
-        try:
-            parsed = json.loads(block.strip())
-        except ValueError:
-            continue
-        items = parsed if isinstance(parsed, list) else [parsed]
-        for item in items:
-            norm = _normalize_call_obj(item)
-            if norm is not None:
-                calls.append(norm)
-    if calls:
-        return calls
-
-    # 4. Bare JSON object/array
+    # 3. Bare JSON object/array
     if text.startswith("{") or text.startswith("["):
         try:
             parsed = json.loads(text)
@@ -944,7 +1003,31 @@ def parse_tool_calls(reply: str) -> list[dict[str, Any]]:
         except ValueError:
             pass
 
-    # 5. Pythonic call inside <|python_tag|>
+    # 4. Muse ATEM XML (<atem:function_calls><atem:invoke ...>...</atem:invoke></atem:function_calls>)
+    atem_calls = _parse_atem_calls(text, schemas=schemas)
+    if atem_calls:
+        return atem_calls
+
+    # 5. Qwen3.5/Qwen4 native XML (<function=NAME><parameter=KEY>VAL</parameter></function>)
+    qwen_xml_calls = _parse_qwen_xml_calls(text, schemas=schemas)
+    if qwen_xml_calls:
+        return qwen_xml_calls
+
+    # 6. Fenced JSON code blocks
+    for block in _JSON_FENCE.findall(text):
+        try:
+            parsed = json.loads(block.strip())
+        except ValueError:
+            continue
+        items = parsed if isinstance(parsed, list) else [parsed]
+        for item in items:
+            norm = _normalize_call_obj(item)
+            if norm is not None:
+                calls.append(norm)
+    if calls:
+        return calls
+
+    # 7. Pythonic call inside <|python_tag|>
     if "<|python_tag|>" in text:
         py_body = text.split("<|python_tag|>", 1)[1].strip()
         try:
@@ -955,12 +1038,12 @@ def parse_tool_calls(reply: str) -> list[dict[str, Any]]:
         except Exception:
             pass
 
-    # 6. Gemma-4 native tool call syntax: call:func_name{key:val,...}
+    # 8. Gemma-4 native tool call syntax: call:func_name{key:val,...}
     gemma_calls = _parse_gemma4_native_calls(text)
     if gemma_calls:
         return gemma_calls
 
-    # 7. Stripped-token OpenAI Harmony tool calls: commentary to=functions.<name> [json]{...}
+    # 9. Stripped-token OpenAI Harmony tool calls: commentary to=functions.<name> [json]{...}
     harmony_stripped = _parse_harmony_stripped_calls(text)
     if harmony_stripped:
         return harmony_stripped
@@ -1040,18 +1123,36 @@ def _extract_stripped_harmony_final(text: str) -> str | None:
     return text[final_idx + len("assistantfinal") :].strip()
 
 
+def _clean_non_call_text(text: str) -> str:
+    """Reject malformed raw XML tool-call attempts so they never falsely pass abstain/clarify."""
+    cleaned = text.strip()
+    if not cleaned:
+        return ""
+    if _MALFORMED_CALL_PREFIX.match(cleaned):
+        return ""
+    if _MALFORMED_QWEN_INLINE.search(cleaned) or _MALFORMED_ATEM_INLINE.search(cleaned):
+        return ""
+    return cleaned
+
+
 def _extract_non_call_reply_text(reply: str) -> str:
-    """Return user-facing reply text for abstain/clarify scoring without leaking Harmony analysis CoT."""
+    """Return user-facing reply text for abstain/clarify scoring without leaking internal thoughts."""
     text = reply.strip()
     if not text:
         return ""
+    is_muse_struct, _, muse_user_body = _parse_muse_structured(text)
+    if is_muse_struct:
+        return _clean_non_call_text(muse_user_body or "")
     is_harmony, _, final_body = _parse_harmony_structured(text)
     if is_harmony:
-        return (final_body or "").strip()
+        return _clean_non_call_text(final_body or "")
+    is_muse_stripped, _, muse_stripped_user = _parse_muse_stripped(text)
+    if is_muse_stripped:
+        return _clean_non_call_text(muse_stripped_user or "")
     stripped_final = _extract_stripped_harmony_final(text)
     if stripped_final is not None:
-        return stripped_final
-    return text
+        return _clean_non_call_text(stripped_final)
+    return _clean_non_call_text(text)
 
 
 def _extract_balanced_json_object(text: str, start: int) -> tuple[str | None, int]:
@@ -1269,6 +1370,397 @@ def _parse_gemma4_native_calls(text: str) -> list[dict[str, Any]]:
     return calls
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant: {token}")
+
+
+def _coerce_xml_value(
+    raw: str,
+    prop_spec: dict[str, Any] | None = None,
+    *,
+    allow_python_literals: bool = False,
+    preserve_str_spaces: bool = False,
+) -> Any:
+    """Coerce untyped XML parameter values strictly while preserving strings faithfully."""
+    str_val = raw.strip("\r\n") if preserve_str_spaces else raw.strip()
+    val = raw.strip()
+    kind = prop_spec.get("type") if isinstance(prop_spec, dict) else None
+
+    if kind == "string":
+        return str_val
+
+    if not val:
+        return ""
+
+    if val == "null" or (allow_python_literals and val == "None"):
+        return None
+
+    if kind == "boolean":
+        if val == "true" or (allow_python_literals and val == "True"):
+            return True
+        if val == "false" or (allow_python_literals and val == "False"):
+            return False
+        return str_val
+
+    if kind == "integer":
+        if _JSON_INT_RE.fullmatch(val):
+            return int(val)
+        if _JSON_FLOAT_RE.fullmatch(val):
+            f = float(val)
+            if math.isfinite(f):
+                return f
+        return str_val
+
+    if kind == "number":
+        if _JSON_INT_RE.fullmatch(val):
+            return int(val)
+        if _JSON_FLOAT_RE.fullmatch(val):
+            f = float(val)
+            if math.isfinite(f):
+                return f
+        return str_val
+
+    if kind == "array":
+        if val.startswith("[") and val.endswith("]"):
+            try:
+                parsed = json.loads(val, parse_constant=_reject_json_constant)
+            except ValueError:
+                return str_val
+            if isinstance(parsed, list):
+                return parsed
+        return str_val
+
+    if kind == "object":
+        if val.startswith("{") and val.endswith("}"):
+            try:
+                parsed = json.loads(val, parse_constant=_reject_json_constant)
+            except ValueError:
+                return str_val
+            if isinstance(parsed, dict):
+                return parsed
+        return str_val
+
+    # Schema-free fallback (standalone parse_tool_calls or unknown parameter)
+    if val == "true" or (allow_python_literals and val == "True"):
+        return True
+    if val == "false" or (allow_python_literals and val == "False"):
+        return False
+    if (val.startswith("[") and val.endswith("]")) or (val.startswith("{") and val.endswith("}")):
+        try:
+            parsed = json.loads(val, parse_constant=_reject_json_constant)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, (list, dict)):
+            return parsed
+    if _JSON_INT_RE.fullmatch(val):
+        return int(val)
+    if _JSON_FLOAT_RE.fullmatch(val):
+        f = float(val)
+        if math.isfinite(f):
+            return f
+    return str_val
+
+
+def _parse_qwen_xml_calls(
+    text: str, *, schemas: dict[str, dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """Parse strict Qwen3.5/Qwen4 XML tool calls (`<function=NAME><parameter=KEY>VAL</parameter></function>`)."""
+    if "<function=" not in text:
+        return []
+    calls: list[dict[str, Any]] = []
+    pos = 0
+    while pos < len(text):
+        m_open = _QWEN_FN_OPEN.search(text, pos)
+        if m_open is None:
+            break
+        fn_name = m_open.group("name")
+        if not _TOOL_NAME_RE.fullmatch(fn_name):
+            return []
+        close_idx = text.find("</function>", m_open.end())
+        if close_idx == -1:
+            return []
+        body = text[m_open.end() : close_idx]
+        if "<function=" in body:
+            return []
+
+        props = (schemas or {}).get(fn_name, {}).get("properties", {})
+        args: dict[str, Any] = {}
+        bpos = 0
+        ok = True
+        while bpos < len(body):
+            while bpos < len(body) and body[bpos].isspace():
+                bpos += 1
+            if bpos >= len(body):
+                break
+            pm = _QWEN_PARAM_OPEN.match(body, bpos)
+            if pm is None:
+                ok = False
+                break
+            pkey = pm.group("name")
+            if not _TOOL_NAME_RE.fullmatch(pkey) or pkey in args:
+                ok = False
+                break
+            pclose = body.find("</parameter>", pm.end())
+            if pclose == -1:
+                ok = False
+                break
+            raw_val = body[pm.end() : pclose]
+            if "<parameter=" in raw_val or "<function=" in raw_val:
+                ok = False
+                break
+            args[pkey] = _coerce_xml_value(
+                raw_val,
+                props.get(pkey),
+                allow_python_literals=True,
+                preserve_str_spaces=False,
+            )
+            bpos = pclose + len("</parameter>")
+        if not ok:
+            return []
+        calls.append({"name": fn_name, "arguments": args})
+        pos = close_idx + len("</function>")
+    return calls
+
+
+def _find_atem_param_close(text: str, start: int) -> int:
+    """Locate `</atem:parameter>` starting at `start`, skipping CDATA and rejecting unclosed/nested tags."""
+    cur = start
+    end_tag = "</atem:parameter>"
+    while cur < len(text):
+        lt = text.find("<", cur)
+        if lt == -1:
+            return -1
+        if text.startswith("<![CDATA[", lt):
+            cd_end = text.find("]]>", lt + 9)
+            if cd_end == -1:
+                return -1
+            cur = cd_end + 3
+            continue
+        if text.startswith(end_tag, lt):
+            return lt
+        if text.startswith(("<atem:parameter", "<atem:invoke", "</atem:invoke", "<atem:function_calls", "</atem:function_calls"), lt):
+            return -1
+        cur = lt + 1
+    return -1
+
+
+def _decode_atem_raw(raw: str) -> str:
+    """Unwrap CDATA sections literally and unescape XML/HTML entities outside CDATA."""
+    if "<![CDATA[" not in raw:
+        return html.unescape(raw)
+    parts: list[str] = []
+    pos = 0
+    for m in _CDATA_RE.finditer(raw):
+        if m.start() > pos:
+            parts.append(html.unescape(raw[pos : m.start()]))
+        parts.append(m.group(1))
+        pos = m.end()
+    if pos < len(raw):
+        parts.append(html.unescape(raw[pos:]))
+    return "".join(parts)
+
+
+def _parse_atem_invoke_at(
+    text: str, pos: int, *, schemas: dict[str, dict[str, Any]] | None
+) -> tuple[dict[str, Any] | None, int]:
+    """Parse one strict `<atem:invoke name="...">...</atem:invoke>` element starting at `pos`."""
+    m = _ATEM_INVOKE_OPEN.match(text, pos)
+    if m is None:
+        return None, pos
+    raw_name = m.group("dq") if m.group("dq") is not None else m.group("sq")
+    fn_name = html.unescape(raw_name)
+    if not _TOOL_NAME_RE.fullmatch(fn_name):
+        return None, pos
+    if m.group("self") == "/":
+        return {"name": fn_name, "arguments": {}}, m.end()
+
+    cur = m.end()
+    props = (schemas or {}).get(fn_name, {}).get("properties", {})
+    args: dict[str, Any] = {}
+    while cur < len(text):
+        while cur < len(text) and text[cur].isspace():
+            cur += 1
+        if text.startswith("</atem:invoke>", cur):
+            return {"name": fn_name, "arguments": args}, cur + len("</atem:invoke>")
+        pm = _ATEM_PARAM_OPEN.match(text, cur)
+        if pm is None:
+            return None, pos
+        raw_key = pm.group("dq") if pm.group("dq") is not None else pm.group("sq")
+        pkey = html.unescape(raw_key)
+        if not _TOOL_NAME_RE.fullmatch(pkey) or pkey in args:
+            return None, pos
+        if pm.group("self") == "/":
+            raw_val = ""
+            cur = pm.end()
+        else:
+            pclose = _find_atem_param_close(text, pm.end())
+            if pclose == -1:
+                return None, pos
+            raw_val = _decode_atem_raw(text[pm.end() : pclose])
+            cur = pclose + len("</atem:parameter>")
+        args[pkey] = _coerce_xml_value(
+            raw_val,
+            props.get(pkey),
+            allow_python_literals=False,
+            preserve_str_spaces=True,
+        )
+    return None, pos
+
+
+def _parse_atem_calls(
+    text: str, *, schemas: dict[str, dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """Parse strict Muse ATEM XML tool calls (`<atem:function_calls>` / `<atem:invoke>`)."""
+    if "<atem:" not in text:
+        return []
+    calls: list[dict[str, Any]] = []
+    if "<atem:function_calls" in text:
+        pos = 0
+        while pos < len(text):
+            m = _ATEM_CALLS_OPEN.search(text, pos)
+            if m is None:
+                break
+            cur = m.end()
+            block_calls: list[dict[str, Any]] = []
+            closed = False
+            while cur < len(text):
+                while cur < len(text) and text[cur].isspace():
+                    cur += 1
+                if text.startswith("</atem:function_calls>", cur):
+                    cur += len("</atem:function_calls>")
+                    closed = True
+                    break
+                call, next_cur = _parse_atem_invoke_at(text, cur, schemas=schemas)
+                if call is None:
+                    return []
+                block_calls.append(call)
+                cur = next_cur
+            if not closed:
+                return []
+            calls.extend(block_calls)
+            pos = cur
+        return calls
+
+    pos = 0
+    while pos < len(text):
+        idx = text.find("<atem:invoke", pos)
+        if idx == -1:
+            break
+        call, next_cur = _parse_atem_invoke_at(text, idx, schemas=schemas)
+        if call is None:
+            return []
+        calls.append(call)
+        pos = next_cur
+    return calls
+
+
+def _parse_muse_structured(
+    text: str, *, schemas: dict[str, dict[str, Any]] | None = None
+) -> tuple[bool, list[dict[str, Any]], str | None]:
+    """Parse structured Muse ATEM framing (`to=self<|message|>...<|eom|><|start|>assistant to=...<|message|>...<|eot|>`)."""
+    header = _MUSE_STRUCTURED_INITIAL.match(text, 0)
+    if header is None:
+        return False, [], None
+    init_recipient = header.group("recipient")
+    if init_recipient.startswith("functions."):
+        return False, [], None
+    if (
+        init_recipient == "user"
+        and not any(tok in text for tok in ("<|eom|>", "<|eot|>", "<atem:"))
+        and any(tok in text for tok in ("<|channel|>", "<|end|>", "<|return|>", "<|call|>"))
+    ):
+        return False, [], None
+
+    calls: list[dict[str, Any]] = []
+    user_body: str | None = None
+    saw_tool_channel = False
+    pos = 0
+    first = True
+    while pos < len(text):
+        if first:
+            match = header
+            first = False
+            role = match.group("role") or "assistant"
+            recipient: str | None = match.group("recipient")
+        else:
+            match = _MUSE_STRUCTURED_NEXT.match(text, pos)
+            if match is None:
+                break
+            role = match.group("role")
+            rest = match.group("rest") or ""
+            rm = _MUSE_RECIP_RE.search(rest)
+            recipient = rm.group(1) if rm else None
+
+        body_start = match.end()
+        term = _MUSE_TERMINATOR.search(text, body_start)
+        if term is None:
+            body = text[body_start:]
+            pos = len(text)
+            term_token = None
+        else:
+            body = text[body_start : term.start()]
+            pos = term.end()
+            term_token = term.group(0)
+
+        if role != "assistant":
+            # Stop before hallucinated tool/user follow-up turns.
+            break
+
+        if recipient in ("self", "commentary"):
+            pass
+        elif recipient == "user":
+            user_body = body
+        elif recipient:
+            saw_tool_channel = True
+            calls.extend(_parse_atem_calls(body, schemas=schemas))
+
+        if term_token in (None, "<|eot|>", "<|endoftext|>"):
+            break
+
+    if saw_tool_channel and not calls:
+        return True, [], None
+    return True, calls, user_body
+
+
+def _parse_muse_stripped(
+    text: str, *, schemas: dict[str, dict[str, Any]] | None = None
+) -> tuple[bool, list[dict[str, Any]], str | None]:
+    """Parse stripped-token Muse framing (`to=self...assistant to=<tool|user>...`)."""
+    init = _MUSE_STRIPPED_INIT.match(text, 0)
+    if init is None:
+        return False, [], None
+
+    segments: list[tuple[str, str]] = []
+    cur_kind = "tool" if init.group("tool") is not None else init.group("chan")
+    body_start = init.end()
+    for nxt in _MUSE_STRIPPED_NEXT.finditer(text, body_start):
+        segments.append((cur_kind, text[body_start : nxt.start()]))
+        cur_kind = "tool" if nxt.group("tool") is not None else nxt.group("chan")
+        body_start = nxt.end()
+    segments.append((cur_kind, text[body_start:]))
+
+    calls: list[dict[str, Any]] = []
+    user_body: str | None = None
+    saw_tool_channel = False
+    for kind, body in segments:
+        if kind in ("self", "commentary"):
+            continue
+        if kind == "tool":
+            saw_tool_channel = True
+            tool_out_idx = body.find("<tool_output")
+            if tool_out_idx != -1:
+                body = body[:tool_out_idx]
+            calls.extend(_parse_atem_calls(body, schemas=schemas))
+            if tool_out_idx != -1:
+                break
+        elif kind == "user":
+            user_body = body
+
+    if saw_tool_channel and not calls:
+        return True, [], None
+    return True, calls, user_body
+
+
 def validate_arguments(schema: dict[str, Any], arguments: dict[str, Any]) -> list[str]:
     """Strict JSON Schema validation for tool arguments (int/float/bool/array/enum/required)."""
     errors: list[str] = []
@@ -1356,8 +1848,8 @@ def _tool_schema_map(item: ToolUseItem) -> dict[str, dict[str, Any]]:
 
 def score_item(item: ToolUseItem, reply: str) -> dict[str, Any]:
     """Score one item reply deterministically."""
-    calls = parse_tool_calls(reply)
     schemas = _tool_schema_map(item)
+    calls = parse_tool_calls(reply, schemas=schemas)
 
     if item.expected_action == "call":
         if len(calls) != 1:

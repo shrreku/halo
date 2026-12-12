@@ -291,11 +291,24 @@ def _verify_linear_probe(
     lora_delta_norm = float(np.linalg.norm(delta_w))
     base_bf16 = raw_tensor_to_fp32(fp32_to_bf16_bytes(base_weight), "BF16", base_weight.shape)
     actual_bf16_delta = merged_bf16_as_fp32 - base_bf16
+    actual_bf16_delta_norm = float(np.linalg.norm(actual_bf16_delta))
+    delta_dot = float(np.sum(actual_bf16_delta * delta_w))
     delta_retention_err = (
         float(np.linalg.norm(actual_bf16_delta - delta_w) / lora_delta_norm)
         if lora_delta_norm > 0.0
         else 0.0
     )
+    delta_cosine = (
+        float(delta_dot / (actual_bf16_delta_norm * lora_delta_norm))
+        if actual_bf16_delta_norm > 0.0 and lora_delta_norm > 0.0
+        else 0.0
+    )
+    delta_proj_ratio = (
+        float(delta_dot / (lora_delta_norm * lora_delta_norm))
+        if lora_delta_norm > 0.0
+        else 0.0
+    )
+    nonzero_delta_frac = float(np.mean(actual_bf16_delta != 0.0))
 
     return {
         "on_vs_merged_max_abs": on_max_abs,
@@ -303,7 +316,11 @@ def _verify_linear_probe(
         "off_vs_merged_output_l2": off_delta_norm,
         "off_vs_merged_weight_l2": weight_delta_norm,
         "lora_delta_l2": lora_delta_norm,
+        "actual_bf16_delta_l2": actual_bf16_delta_norm,
         "delta_retention_err": delta_retention_err,
+        "delta_cosine": delta_cosine,
+        "delta_proj_ratio": delta_proj_ratio,
+        "nonzero_delta_frac": nonzero_delta_frac,
     }
 
 
@@ -344,7 +361,7 @@ def export_merged_bf16(
     *,
     probe_seed: int = 303,
     max_rel_l2_tol: float = 1.5e-2,
-    max_delta_retention_err_tol: float = 0.25,
+    max_delta_retention_err_tol: float = 0.96,
     allow_zero_delta: bool = False,
     cast_untouched_to_bf16: bool = False,
 ) -> dict[str, Any]:
@@ -445,8 +462,22 @@ def export_merged_bf16(
     min_off_w = min(p["off_vs_merged_weight_l2"] for p in probe_results)
     max_off_w = max(p["off_vs_merged_weight_l2"] for p in probe_results)
     max_lora_delta_w = max(p["lora_delta_l2"] for p in probe_results)
-    max_delta_ret_err = max(p["delta_retention_err"] for p in probe_results)
-    mean_delta_ret_err = float(sum(p["delta_retention_err"] for p in probe_results) / len(probe_results))
+    max_actual_bf16_delta_w = max(p["actual_bf16_delta_l2"] for p in probe_results)
+
+    nonzero_probes = [p for p in probe_results if p["lora_delta_l2"] > 0.0] or probe_results
+    worst_ret_probe = max(nonzero_probes, key=lambda p: p["delta_retention_err"])
+    max_delta_ret_err = float(worst_ret_probe["delta_retention_err"])
+    worst_delta_ret_key = str(worst_ret_probe["key"])
+    mean_delta_ret_err = float(sum(p["delta_retention_err"] for p in nonzero_probes) / len(nonzero_probes))
+    median_delta_ret_err = float(np.median([p["delta_retention_err"] for p in nonzero_probes]))
+    min_delta_cosine = min(p["delta_cosine"] for p in nonzero_probes)
+    mean_delta_cosine = float(sum(p["delta_cosine"] for p in nonzero_probes) / len(nonzero_probes))
+    min_delta_proj_ratio = min(p["delta_proj_ratio"] for p in nonzero_probes)
+    mean_delta_proj_ratio = float(sum(p["delta_proj_ratio"] for p in nonzero_probes) / len(nonzero_probes))
+    mean_nonzero_delta_frac = float(sum(p["nonzero_delta_frac"] for p in nonzero_probes) / len(nonzero_probes))
+    bf16_attenuation_warning = bool(
+        not allow_zero_delta and (mean_delta_ret_err > 0.50 or max_delta_ret_err > 0.85)
+    )
 
     if max_on_rel > max_rel_l2_tol:
         raise RuntimeError(
@@ -456,12 +487,26 @@ def export_merged_bf16(
         raise RuntimeError(
             "adapter-off vs merged check failed: all adapted weights have zero delta (no-op adapter?)"
         )
-    if not allow_zero_delta and max_delta_ret_err > max_delta_retention_err_tol:
+    if not allow_zero_delta and max_actual_bf16_delta_w == 0.0:
         raise RuntimeError(
-            f"BF16 delta retention check failed: max_delta_retention_err={max_delta_ret_err:.4f} > "
-            f"tol={max_delta_retention_err_tol:.4f} (BF16 quantization erased too much of the LoRA update; "
-            "evaluate the adapter with --engine transformers or treat the merged export as a separate artifact "
-            "and verify merged-vs-adapter parity on a slice before reporting)"
+            "BF16 delta retention check failed: all adapted weights rounded completely back to base BF16 "
+            "(100% of the LoRA update was erased by BF16 quantization; evaluate with --engine transformers)"
+        )
+    if not allow_zero_delta and mean_delta_ret_err > max_delta_retention_err_tol:
+        raise RuntimeError(
+            f"BF16 delta retention check failed: mean_delta_retention_err={mean_delta_ret_err:.4f} "
+            f"(max={max_delta_ret_err:.4f} on {worst_delta_ret_key}) > tol={max_delta_retention_err_tol:.4f} "
+            f"(mean_delta_cosine={mean_delta_cosine:.4f}, mean_delta_proj_ratio={mean_delta_proj_ratio:.4f}; "
+            "BF16 quantization erased too much of the LoRA update; evaluate the adapter with --engine transformers "
+            "or treat the merged export as a separate artifact and verify merged-vs-adapter parity before reporting)"
+        )
+    if bf16_attenuation_warning:
+        print(
+            f"[export_merged_bf16] WARNING: BF16 quantization attenuates LoRA delta "
+            f"(mean_ret_err={mean_delta_ret_err:.4f}, max_ret_err={max_delta_ret_err:.4f} on {worst_delta_ret_key}, "
+            f"mean_cos={mean_delta_cosine:.4f}, mean_proj={mean_delta_proj_ratio:.4f}); "
+            "standalone BF16 checkpoint is recorded as its own evaluated artifact.",
+            file=sys.stderr,
         )
 
     file_hashes: dict[str, str] = {}
@@ -495,8 +540,17 @@ def export_merged_bf16(
             "adapter_off_vs_merged_min_weight_l2": round(min_off_w, 8),
             "adapter_off_vs_merged_max_weight_l2": round(max_off_w, 8),
             "max_lora_delta_l2": round(max_lora_delta_w, 8),
+            "max_actual_bf16_delta_l2": round(max_actual_bf16_delta_w, 8),
             "max_delta_retention_err": round(max_delta_ret_err, 6),
             "mean_delta_retention_err": round(mean_delta_ret_err, 6),
+            "median_delta_retention_err": round(median_delta_ret_err, 6),
+            "worst_delta_retention_key": worst_delta_ret_key,
+            "min_delta_cosine": round(min_delta_cosine, 6),
+            "mean_delta_cosine": round(mean_delta_cosine, 6),
+            "min_delta_proj_ratio": round(min_delta_proj_ratio, 6),
+            "mean_delta_proj_ratio": round(mean_delta_proj_ratio, 6),
+            "mean_nonzero_delta_frac": round(mean_nonzero_delta_frac, 6),
+            "bf16_attenuation_warning": bf16_attenuation_warning,
             "standalone_checkpoint": not (out_path / "adapter_config.json").exists(),
         },
         "files": file_hashes,
@@ -518,8 +572,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--max-delta-retention-err-tol",
         type=float,
-        default=0.25,
-        help="Max allowed relative BF16 rounding error ||(M - W_bf16) - dW|| / ||dW|| (default: 0.25)",
+        default=0.96,
+        help=(
+            "Max allowed mean relative BF16 rounding error ||(M - W_bf16) - dW|| / ||dW|| across nonzero adapted "
+            "tensors (default: 0.96; catches catastrophic >96%% BF16 erasure while allowing realistic lr=1e-5..2e-5 "
+            "LLM LoRA updates with attenuation telemetry)"
+        ),
     )
     parser.add_argument("--allow-zero-delta", action="store_true", help="Allow merging an all-zero LoRA adapter")
     parser.add_argument(

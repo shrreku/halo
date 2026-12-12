@@ -3,6 +3,8 @@
 # Matched 1-to-1 with recipes/common_study/ft-inkling-2-mini-e2-smpo.yaml.
 model_name_or_path: thinkingmachines/Inkling-2-Mini
 pad_token: "<|endoftext|>"
+chat_template: competition/policyforge/recipes/inkling2-chat-template-pinned.jinja
+force_chat_template: true
 moe_balancing: none
 bf16: true
 use_liger_kernel: true
@@ -22,7 +24,7 @@ conversation_field: messages
 assistant_message_template: "<|message_model|>"
 train_on_completions_only: true
 packing: false
-max_length: 2048
+max_length: 2560
 remove_unused_columns: false
 
 gradient_checkpointing: true

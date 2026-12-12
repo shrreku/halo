@@ -20,6 +20,8 @@
 # --- Model (placeholder path for the local 2-pass snapshot built by write_shallow_student_snapshot) ---
 model_name_or_path: models/inkling2-mini-2pass
 pad_token: "<|endoftext|>"   # release tokenizer ships no pad/eos token
+chat_template: competition/policyforge/recipes/inkling2-chat-template-pinned.jinja
+force_chat_template: true     # pin default reasoning_effort=0.0 to match eval (reasoning_effort="none")
 moe_balancing: none           # routed experts are frozen under attention LoRA
 bf16: true
 use_liger_kernel: true

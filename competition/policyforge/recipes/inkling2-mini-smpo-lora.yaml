@@ -11,6 +11,8 @@
 # --- Model ---
 model_name_or_path: thinkingmachines/Inkling-2-Mini
 pad_token: "<|endoftext|>"   # release tokenizer ships no pad/eos token; required for SMPO batch padding
+chat_template: competition/policyforge/recipes/inkling2-chat-template-pinned.jinja
+force_chat_template: true     # pin default reasoning_effort=0.0 to match eval (reasoning_effort="none")
 moe_balancing: none           # routed experts are frozen under attention LoRA, so no routing balance updates
 bf16: true
 use_liger_kernel: true        # Liger covers weighted RMSNorm + CE; MLP softcapped SwiGLU and head stay eager

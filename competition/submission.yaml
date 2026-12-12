@@ -18,12 +18,12 @@ description: >-
   screened at curation time via White Circle policy API, and evaluate 100% offline on external
   MIT PolicyCompiler (79 non-exposed policies / 201 cases), DeonticBench Hard, fresh dev-hard,
   and fresh post-freeze eCFR rules. The Arm 2 transfer gain is from training seed 303.
-base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
+base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 run:
-  command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-mistral/evaluator/scripts/submission_eval.py; fi; exec python \"$script\" smoke --root /tmp/policyforge-ft-mistral --arm tuned \"$@\"' policyforge"
+  command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-mistral/evaluator/scripts/submission_eval.py; fi; exec env HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python \"$script\" smoke --root /tmp/policyforge-ft-mistral --arm tuned --engine transformers \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
-  hardware: L40S
+  hardware: RTX 6000 PRO
   minutes: null # TODO-FINAL fill measured smoke runtime in minutes
 result:
   metric: Zero-shot MIT PolicyCompiler case accuracy (79 non-exposed policies, 201 cases)
@@ -33,13 +33,19 @@ result:
   repeats: 3
   seed: null # TODO-FINAL training seed of selected adapter
   conditions: >-
-    100% offline evaluation (HF_HUB_OFFLINE=1, 0 API keys) in
-    public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 with enable_prefix_caching=False,
-    greedy temperature=0.0, max_new_tokens=1024, evaluation template SHA-256
-    66590f46d498dc5bfdfd9f77cab01f056c018769c7c54e3a38bb7e5c310503b0. Eval seeds 303, 101, 202
-    for fresh dev (120/seed) and dev-hard (48/seed); fixed external MIT PolicyCompiler (201
-    non-exposed cases), DeonticBench Hard (251 items), Screen v2 (24), Real-statutes (17), and
-    B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro).
+    100% offline matched Base + Tuned evaluation (HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1,
+    0 API keys, greedy temperature=0.0, max_new_tokens=1024, batch 8, evaluation template
+    SHA-256 66590f46d498dc5bfdfd9f77cab01f056c018769c7c54e3a38bb7e5c310503b0). PEFT LoRA
+    evaluation runs via --engine transformers (zero prefix caching; avoids vLLM rejection of
+    composite Mistral3ForConditionalGeneration LoRA adapters); standalone merged BF16 exports
+    (scripts/export_merged_bf16.py, no composite LoRA) run in
+    public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 with --no-prefix-caching
+    (enable_prefix_caching=False enforced by submission_eval.py). Eval seeds 303, 101, 202
+    for fresh dev (120/seed) and dev-hard (48/seed); fixed sealed Screen v2 (24),
+    Real-statutes (17), B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro), offline Tool-Use-80 (80
+    items, post-e5089f6 scorer preserving Mistral-3 native [TOOL_CALLS] tokens), external MIT
+    PolicyCompiler (201 non-exposed cases), and DeonticBench Hard (251 items). One-shot
+    fresh_blind_v3 evaluation is kept strictly separate in scripts/eval_fresh_blind.py.
   points: [] # TODO-FINAL add per-seed and external suite points
 optimization:
   category: ''
@@ -62,19 +68,21 @@ finetune:
   - "Baseten: deepseek-ai/DeepSeek-V4.1-Flash-1017"
   - "Baseten: moonshotai/Kimi-K3.1-Pro@no-thinking"
   - "Baseten: zai-org/GLM-5.4"
-  eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-mistral --arm tuned --suite all"
+  eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-mistral --arm both --suite core --seeds 303 101 202 --engine transformers"
   eval_data: >-
-    Pinned MIT PolicyCompiler (79 non-exposed policies, 201 cases) under
-    competition/policyforge/fixtures/ext-eval/policycompiler; fresh dev (120/seed) and dev-hard
-    (48/seed) from competition/policyforge/policyforge/world; sealed screen-v2 (24) and
-    real-statutes-eval (17) under competition/policyforge/fixtures; pinned B6 slices under
-    competition/policyforge/fixtures/b6-dev; DeonticBench Hard (251 items).
+    Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world
+    across seeds 303, 101, 202; sealed screen-v2 (24 amendments) and real-statutes-eval (17
+    amendments) under competition/policyforge/fixtures; pinned B6 slices (42 strict IFEval,
+    200 GSM8K, 200 MMLU-Pro) under competition/policyforge/fixtures/b6-dev; offline
+    Tool-Use-80 via competition/policyforge/scripts/eval_tool_use.py (post-e5089f6 Mistral-3
+    native token scorer); pinned MIT PolicyCompiler (79 non-exposed policies, 201 cases) under
+    competition/policyforge/fixtures/ext-eval/policycompiler; DeonticBench Hard (251 items).
   post: "TODO-FINAL X post URL for ft-mistral"
 partner:
   used: >-
-    Modal (matched vLLM evals & sweeps), Nebius & Baseten (open-weight surgical repair &
-    multi-teacher synthesis), OpenRouter (open-weight teacher breadth), Firecrawl (real-world
-    public policy sourcing), White Circle (training-data policy screening via
+    Modal (matched vLLM/transformers evals & sweeps), Nebius & Baseten (open-weight surgical
+    repair & multi-teacher synthesis), OpenRouter (open-weight teacher breadth), Firecrawl
+    (real-world public policy sourcing), White Circle (training-data policy screening via
     scripts/wc_policy_filter.py strictly at curation time, zero calls inside offline eval).
     TODO-FINAL reconcile final ledger totals.
   url: "TODO-FINAL public writeup URL on Hugging Face Space or Lovable"
@@ -82,7 +90,7 @@ partner:
 final_review: false
 trajectories: [] # TODO-FINAL upload scrubbed trajectories archive and link here
 builds_on:
-- "White Circle Halo SMPO trainer and Ministral-3 model support (https://github.com/whitecircle/halo)"
+- "White Circle Halo 1.3.0 SMPO trainer and Ministral-3 model support (https://github.com/whitecircle/halo)"
 - "mistralai/Ministral-3-8B-Instruct-2512-BF16 at revision fb3313d27dd71163eb24636a1845883489b542f2"
 - "eCFR (US-PD), Federal Register (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0)"
 - "MIT PolicyCompiler (MIT License), DeonticBench (CC BY 4.0), google/IFEval, openai/gsm8k, TIGER-Lab/MMLU-Pro (evaluation and overlap firewall only)"
@@ -96,19 +104,36 @@ agents:
 - name: Antigravity
   model: Gemini 4 Neon
 notes: >-
-  Arm 2 seed 303 checkpoint-64 reached 42.29% PolicyCompiler case accuracy versus 10.95% Base.
-  The seed-101 replication missed the three-seed dev and screen-v2 gates. On three-seed dev-hard,
-  seed 303 scored 0.194 versus Base 0.206. TODO-FINAL locks the checkpoint and release evidence.
+  Base commit d18283633f241412d888c2d9a3c3858698be38bd is the final Halo 1.3.0 commit on
+  halo/competition prior to the 1.3.1 merge (a04216a6), keeping zero out-of-scope diffs
+  outside competition/. Arm 2 seed 303 checkpoint-64 reached 42.29% PolicyCompiler case
+  accuracy versus 10.95% Base; the seed-101 replication missed the three-seed dev and
+  screen-v2 gates, and on three-seed dev-hard seed 303 scored 0.194 versus Base 0.206.
+  Because Ministral-3-8B-Instruct-2512-BF16 is a composite Mistral3ForConditionalGeneration
+  model whose PEFT LoRA adapters are rejected by vLLM, adapter-based evaluation runs via
+  --engine transformers (zero prefix caching), while merged BF16 exports
+  (scripts/export_merged_bf16.py, no composite LoRA) run under vLLM with
+  --no-prefix-caching. TODO-FINAL locks the checkpoint and release evidence.
 limitations: >-
   C1 checks finite sampled witnesses rather than formal semantic equivalence. Five earlier
   Ministral methods (sigmoid DPO, RFT-SFT, off-policy teacher SMPO, SDPO -23 GSM8K, LoRA-scale
-  soup) regressed and are reported as superseded negatives.
+  soup) regressed and are reported as superseded negatives. Raw PEFT adapters on composite
+  Mistral3ForConditionalGeneration require --engine transformers (or merging into BF16 weights
+  via scripts/export_merged_bf16.py before vLLM evaluation with --no-prefix-caching).
 extra:
   model: "mistralai/Ministral-3-8B-Instruct-2512-BF16"
   model_revision: "fb3313d27dd71163eb24636a1845883489b542f2"
   training_image: "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
+  eval_command_vllm_merged: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-mistral --arm base --model /path/to/merged-bf16-ministral3 --suite core --seeds 303 101 202 --engine vllm"
+  eval_command_policycompiler: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-mistral --arm both --suite policycompiler --engine transformers"
+  export_merged_bf16_command: "python competition/policyforge/scripts/export_merged_bf16.py --help"
+  blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
+  fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"
+  fresh_blind_v3_suite_seal: "cb5d0b68f22e4769565bf0847fc9f14d0ff64e65c32f13596a6a6fb5511696e9"
+  fresh_blind_v3_receipt: "TODO-FINAL [PENDING_FINAL_LOCK] attach one-shot fresh_blind_v3 paired receipt after prospective lock"
   stage_training_command: "python competition/policyforge/scripts/submission_eval.py stage-training --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-mistral"
   base_setup_command: "python competition/policyforge/scripts/submission_eval.py bundle --root /tmp/policyforge-ft-mistral"
-  fixture_command: "HF_HUB_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-mistral --arm base --model local/base --suite policycompiler --fixture"
+  fixture_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-mistral --arm both --suite core --seeds 303 101 202 --engine transformers --fixture"
+  data_export: "competition/policyforge/scripts/export_pf_realworld.py"
   release_check: "python competition/policyforge/scripts/check_submission.py"

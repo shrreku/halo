@@ -18,33 +18,30 @@ Arm 2 seed 303 at checkpoint-64 improved report-only MIT PolicyCompiler case acc
 
 ## How to reproduce
 
-Use `public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0` on 1× L40S / RTX 6000 PRO / H100 GPU from a clean submission checkout. `submission_eval.py` stages weights once anonymously (`token=False`) and forces all evaluation subprocesses **100% offline** (`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, API keys scrubbed, `--no-prefix-caching` enabled by default).
+Use `public.ecr.aws/whitecircle/halo:blackwell-1.3.0` (training) and `public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0` (evaluation) on 1× `RTX 6000 PRO` / `H200` / `H100` GPU from a clean submission checkout anchored at Halo 1.3.0 `d18283633f241412d888c2d9a3c3858698be38bd`. `submission_eval.py` stages weights once anonymously (`token=False`) and forces all evaluation subprocesses **100% offline** (`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, API keys scrubbed). Because `Ministral-3-8B-Instruct-2512-BF16` is a composite `Mistral3ForConditionalGeneration` architecture whose raw PEFT LoRA adapters are rejected by vLLM, adapter evaluation uses `--engine transformers` (zero prefix caching, post-`e5089f6` Mistral-3 `[TOOL_CALLS]` token preservation); standalone merged BF16 exports (`scripts/export_merged_bf16.py`, no composite LoRA) run under `--engine vllm` with `--no-prefix-caching` (`enable_prefix_caching=False`) enabled by default.
 
-### Judge CLI (Halo Submission Template Compliant — Single Command per Arm, 3 Seeds)
+### Judge CLI (Halo Submission Template Compliant — Matched Base + Tuned, 3 Seeds)
 
 ```sh
-# Score Base model (3 fresh seeds + external PolicyCompiler/DeonticBench, offline eval subprocesses):
-python competition/policyforge/scripts/submission_eval.py eval \
-  --root /tmp/policyforge-ft-mistral --arm base \
-  --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
-  --seed 303 --seed 101 --seed 202 --suite all
+# Score matched Base + Tuned on 3 fresh seeds + Screen v2 + Real-statutes + B6 + Tool-Use-80 (100% offline):
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval \
+  --root /tmp/policyforge-ft-mistral --arm both --suite core \
+  --seeds 303 101 202 --engine transformers
 
-# Score Tuned adapter (same command with --arm tuned + --adapter):
-python competition/policyforge/scripts/submission_eval.py eval \
-  --root /tmp/policyforge-ft-mistral --arm tuned \
-  --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \
-  --adapter /path/to/policyforge-ministral-3-8b-lora \
-  --seed 303 --seed 101 --seed 202 --suite all
+# Score external MIT PolicyCompiler (fixed 201-case non-exposed set):
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval \
+  --root /tmp/policyforge-ft-mistral --arm both --suite policycompiler --engine transformers
 
-# PolicyCompiler-only (fixed 201-case external set, no fresh seeds):
-python competition/policyforge/scripts/submission_eval.py eval \
-  --root /tmp/policyforge-ft-mistral --arm tuned --suite policycompiler
+# Score a standalone merged BF16 checkpoint under vLLM (--no-prefix-caching enforced by submission_eval.py):
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval \
+  --root /tmp/policyforge-ft-mistral --arm base --model /path/to/merged-bf16-ministral3 \
+  --suite core --seeds 303 101 202 --engine vllm
 ```
 
 ### Short smoke (`run.command`, 24 dev amendments at seed 303)
 
 ```sh
-sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f "$script" ]; then script=/tmp/policyforge-ft-mistral/evaluator/scripts/submission_eval.py; fi; exec python "$script" smoke --root /tmp/policyforge-ft-mistral --arm tuned "$@"' policyforge
+sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f "$script" ]; then script=/tmp/policyforge-ft-mistral/evaluator/scripts/submission_eval.py; fi; exec env HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python "$script" smoke --root /tmp/policyforge-ft-mistral --arm tuned --engine transformers "$@"' policyforge
 ```
 
 Append `--fixture` for a 60-second CPU dry-run with zero network and zero GPU.

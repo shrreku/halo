@@ -1,0 +1,93 @@
+# SMPO (scripts/training/preference/smpo.py) — M1-3 Track ft-gpt-oss: unsloth/gpt-oss-20b-BF16
+# Harmony-native tool-rescue recipe (Variant D, 801 CLEAN_ELIGIBLE rows: 593 H-018 control +
+# 64 concise phase-aligned modular loops + 32 H-021 positive calls + 96 harmony_tool_calls_v3
+# positive calls + 8 clarify + 8 abstain = 128/801 positive tool calls, 144/801 tool rows).
+# Built by policyforge/data_factory/harmony_tool_calls_v3.py; trained on 1x H100/H200 in Halo 1.3.0.
+#
+# Launch via Halo 1.3.0 positional YAML (torchrun, NOT accelerate — expert LoRA requires Halo EP MoE):
+#   torchrun --nproc_per_node=1 scripts/training/preference/smpo.py \
+#       competition/policyforge/recipes/gpt-oss-20b-m1-3-smpo-lora.yaml \
+#       --dataset=/tmp/policyforge-ft-gpt-oss/train.jsonl \
+#       --output_dir=/tmp/policyforge-ft-gpt-oss/checkpoints
+model_name_or_path: unsloth/gpt-oss-20b-BF16
+model_revision: 5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e
+
+# Harmony-native training template (token-0 <|channel|>commentary to=functions.<name> <|constrain|>json
+# on tool calls; <|channel|>final on prose/code/clarify/abstain).
+# SHA-256: 97d8eb4c38da1c074efa6c2b18228af2894373a26f62d39727174d47bf3ab02d
+chat_template: competition/policyforge/recipes/harmony_chat_template_training_v2.jinja
+force_chat_template: true
+
+# Keep attention sinks live and frozen to match vLLM serving; eager + padding_free=false prevents
+# cross-document sink leakage on Hopper/Ampere.
+reset_sinks: false
+attn_implementation: eager
+padding_free: false
+moe_balancing: none
+
+# Precision & kernels
+bf16: true
+bf16_optimizer: true
+use_liger_kernel: true
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+# Expert + Attention LoRA (r=16, alpha=32 => 220,299,264 trainable params across 24 layers x 32 experts)
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_up_proj
+  - down_proj
+
+expert_parallel_size: 1
+use_grouped_gemm: true
+# vLLM cannot load native grouped expert LoRA adapters; fold into a standalone BF16 HF checkpoint on save.
+merge_expert_lora_on_save: true
+
+# Runtime dataset (typed Arrow or JSONL staged offline; built with policyforge/data_factory/harmony_tool_calls_v3.py)
+dataset: data/gptoss-m1-3/variant_d_harmony_native.jsonl
+tools_field: tools_json
+
+# SMPO hyperparameters (reference-free; chosen-only SFT anchor)
+beta: 1.0
+target_margin: 0.4
+initial_margin: 0.2
+use_margin_schedule: true
+loss_type: smooth_lower_bound
+chosen_sft_ratio: 1.0
+disable_dropout: true
+max_length: 2560
+max_prompt_length: 1536
+max_completion_length: 1024
+remove_unused_columns: false
+
+# Optimization (102 updates across 2 epochs at effective batch size 16; replicated on seeds 303 & 101)
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 2
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+save_strategy: epoch
+save_only_model: true
+eval_strategy: "no"
+output_dir: checkpoints/gpt-oss-20b-m1-3-smpo-lora
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

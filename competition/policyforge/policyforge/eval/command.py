@@ -66,7 +66,11 @@ def _replies(backend, prompts: list[str], batch_size: int = LOCAL_BATCH_SIZE):
 
 
 def _adjudicated_items(path: Path, *, allow_heldout: bool = False):
-    allowed_splits = ("dev", "screen", "heldout") if allow_heldout else ("dev", "screen")
+    allowed_splits = (
+        ("dev", "screen", "train_dev_probe", "heldout")
+        if allow_heldout
+        else ("dev", "screen", "train_dev_probe")
+    )
     seen = set()
     with path.open(encoding="utf-8") as source:
         for index, line in enumerate(source, 1):

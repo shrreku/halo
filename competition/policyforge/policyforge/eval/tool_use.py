@@ -32,6 +32,35 @@ _TOOL_CALL_TAG = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL | r
 _MISTRAL_CALLS = re.compile(r"\[TOOL_CALLS\]\s*(.+)", re.DOTALL)
 _MISTRAL_NAMED = re.compile(r"([A-Za-z_][A-Za-z0-9_.-]*)\s*\[ARGS\]\s*(\{.*\})", re.DOTALL)
 _JSON_FENCE = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.DOTALL | re.IGNORECASE)
+_TOOL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+_HARMONY_HEADER_META = r"(?:<\|(?:channel|constrain)\|>|[^<\r\n])*"
+_HARMONY_INITIAL_MSG_HEADER = re.compile(
+    r"(?:(?:<\|end\|>)?<\|start\|>(?P<role>[^<\s]+)|(?=<\|channel\|>)|(?=to=functions\.))"
+    r"(?P<meta>" + _HARMONY_HEADER_META + r")"
+    r"<\|message\|>"
+)
+_HARMONY_NEXT_MSG_HEADER = re.compile(
+    r"[ \t\r\n]*<\|start\|>(?P<role>[^<\s]+)"
+    r"(?P<meta>" + _HARMONY_HEADER_META + r")"
+    r"<\|message\|>"
+)
+_HARMONY_TERMINATOR = re.compile(r"<\|(?:end|return|call|endoftext)\|>")
+_HARMONY_META_CHANNEL = re.compile(r"<\|channel\|>([A-Za-z0-9_.-]+)")
+_HARMONY_META_RECIPIENT = re.compile(r"(?:^|\s)to=([^<\s]+)")
+_HARMONY_STRIPPED_ASSISTANT_CALL = re.compile(
+    r"assistant(?:\s*commentary\s+|\s+)to=functions\.[A-Za-z_][A-Za-z0-9_.-]*"
+)
+_HARMONY_STRIPPED_CALL = re.compile(
+    r"(?:^|(?<=[\s}])|(?<=assistant))"
+    r"(?:"
+    r"commentary\s+to=functions\.(?P<ch_name>[A-Za-z_][A-Za-z0-9_.-]*)"
+    r"(?:(?P<ch_con>\s+(?:json|code|text))\s*|(?P<ch_gap>\s*))"
+    r"|"
+    r"to=functions\.(?P<rc_name>[A-Za-z_][A-Za-z0-9_.-]*)"
+    r"(?P<rc_mid>(?:\s+commentary)?(?:\s+(?:json|code|text))?)(?P<rc_gap>\s*)"
+    r")"
+    r"(?=\{)"
+)
 _CLARIFY_CUE = re.compile(
     r"\?|\b(?:please\s+(?:provide|specify|share|tell|clarify|confirm|let\s+me\s+know)|"
     r"could\s+you\s+(?:provide|specify|share|tell|clarify|confirm)|"
@@ -821,10 +850,30 @@ def _normalize_call_obj(obj: Any) -> dict[str, Any] | None:
 
 
 def parse_tool_calls(reply: str) -> list[dict[str, Any]]:
-    """Extract structured tool calls from native Qwen/Mistral/Llama/JSON replies."""
+    """Extract structured tool calls from native Qwen/Mistral/Llama/Gemma-4/Harmony/JSON replies."""
     text = reply.strip()
     if not text:
         return []
+
+    # 0. Structured OpenAI Harmony framing (<|channel|>, <|start|>, to=functions.*<|message|>)
+    is_harmony, harmony_calls, final_body = _parse_harmony_structured(text)
+    if is_harmony:
+        if harmony_calls:
+            return harmony_calls
+        # Never mine draft tool calls or JSON examples from hidden analysis channels.
+        if not final_body or not final_body.strip():
+            return []
+        text = final_body.strip()
+    else:
+        stripped_final = _extract_stripped_harmony_final(text)
+        if stripped_final is not None:
+            text = stripped_final
+            if not text:
+                return []
+        elif text.startswith("analysis"):
+            m_asst = _HARMONY_STRIPPED_ASSISTANT_CALL.search(text)
+            if m_asst is not None:
+                text = text[m_asst.start() :]
 
     calls: list[dict[str, Any]] = []
 
@@ -911,7 +960,202 @@ def parse_tool_calls(reply: str) -> list[dict[str, Any]]:
     if gemma_calls:
         return gemma_calls
 
+    # 7. Stripped-token OpenAI Harmony tool calls: commentary to=functions.<name> [json]{...}
+    harmony_stripped = _parse_harmony_stripped_calls(text)
+    if harmony_stripped:
+        return harmony_stripped
+
     return []
+
+
+def _parse_harmony_structured(text: str) -> tuple[bool, list[dict[str, Any]], str | None]:
+    """Parse strict OpenAI Harmony message framing when special tokens are preserved.
+
+    Returns (is_harmony, tool_calls, final_body). Enforces explicit `<|end|>`/`<|call|>` + `<|start|>`
+    boundaries between messages so analysis CoT text never leaks as a tool call or final reply.
+    """
+    header = _HARMONY_INITIAL_MSG_HEADER.match(text, 0)
+    if header is None:
+        if text.startswith(("<|start|>", "<|channel|>")):
+            return True, [], None
+        return False, [], None
+
+    calls: list[dict[str, Any]] = []
+    final_body: str | None = None
+    pos = 0
+    first = True
+    while pos < len(text):
+        pattern = _HARMONY_INITIAL_MSG_HEADER if first else _HARMONY_NEXT_MSG_HEADER
+        match = pattern.match(text, pos)
+        if match is None:
+            break
+        first = False
+        role = match.group("role") or "assistant"
+        meta = match.group("meta")
+        ch_m = _HARMONY_META_CHANNEL.search(meta)
+        channel = ch_m.group(1) if ch_m else None
+        rec_m = _HARMONY_META_RECIPIENT.search(meta)
+        recipient = rec_m.group(1) if rec_m else None
+
+        body_start = match.end()
+        term = _HARMONY_TERMINATOR.search(text, body_start)
+        if term is None:
+            body = text[body_start:]
+            pos = len(text)
+            term_token = None
+        else:
+            body = text[body_start : term.start()]
+            pos = term.end()
+            term_token = term.group(0)
+
+        if role != "assistant":
+            # Model hallucinated a tool/user turn boundary; stop before any fake follow-up turns.
+            break
+
+        if recipient and recipient.startswith("functions.") and channel in ("commentary", None):
+            fn_name = recipient[len("functions.") :]
+            if _TOOL_NAME_RE.fullmatch(fn_name):
+                try:
+                    parsed = json.loads(body.strip())
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    calls.append({"name": fn_name, "arguments": parsed})
+        elif (channel == "final" and not recipient) or (channel is None and recipient in (None, "user")):
+            final_body = body
+
+        if term_token in (None, "<|return|>", "<|endoftext|>"):
+            break
+
+    return True, calls, final_body
+
+
+def _extract_stripped_harmony_final(text: str) -> str | None:
+    """Return final-channel text for stripped-token `analysis...assistantfinal...` replies without tool calls."""
+    if not text.startswith("analysis") or "assistantfinal" not in text:
+        return None
+    final_idx = text.rfind("assistantfinal")
+    if _HARMONY_STRIPPED_ASSISTANT_CALL.search(text[:final_idx]):
+        return None
+    return text[final_idx + len("assistantfinal") :].strip()
+
+
+def _extract_non_call_reply_text(reply: str) -> str:
+    """Return user-facing reply text for abstain/clarify scoring without leaking Harmony analysis CoT."""
+    text = reply.strip()
+    if not text:
+        return ""
+    is_harmony, _, final_body = _parse_harmony_structured(text)
+    if is_harmony:
+        return (final_body or "").strip()
+    stripped_final = _extract_stripped_harmony_final(text)
+    if stripped_final is not None:
+        return stripped_final
+    return text
+
+
+def _extract_balanced_json_object(text: str, start: int) -> tuple[str | None, int]:
+    """Return the brace-balanced JSON object starting strictly at `text[start] == '{'`."""
+    if start >= len(text) or text[start] != "{":
+        return None, start
+    depth = 0
+    in_str = False
+    esc = False
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[start : idx + 1], idx + 1
+    return None, start
+
+
+def _clean_harmony_stripped_name(
+    raw_name: str,
+    *,
+    strip_commentary: bool,
+    allow_glued_json: bool,
+) -> str:
+    """Recover the tool name when stripped `<|constrain|>`/`<|channel|>` tokens glue `json`/`commentary` onto it."""
+    name = raw_name
+    if allow_glued_json and name.endswith("json") and len(name) > 4:
+        if not name.endswith("_json") or name.endswith("jsonjson"):
+            name = name[:-4]
+    if strip_commentary and name.endswith("commentary") and len(name) > 10:
+        if not name.endswith("_commentary") or name.endswith("commentarycommentary"):
+            name = name[:-10]
+    return name
+
+
+def _parse_harmony_stripped_calls(text: str) -> list[dict[str, Any]]:
+    """Extract Harmony tool calls when special tokens were stripped (`commentary to=functions.<name> [json]{...}`)."""
+    if "to=functions." not in text:
+        return []
+    calls: list[dict[str, Any]] = []
+    pos = 0
+    while pos < len(text):
+        match = _HARMONY_STRIPPED_CALL.search(text, pos)
+        if match is None:
+            break
+        brace_idx = match.end()
+        if match.group("ch_name") is not None:
+            fn_name = _clean_harmony_stripped_name(
+                match.group("ch_name"),
+                strip_commentary=False,
+                allow_glued_json=(match.group("ch_con") is None and match.group("ch_gap") == ""),
+            )
+        else:
+            raw_rc = match.group("rc_name")
+            rc_mid = match.group("rc_mid") or ""
+            rc_gap = match.group("rc_gap") or ""
+            has_harmony_cue = (
+                bool(rc_mid)
+                or (raw_rc.endswith("commentary") and not raw_rc.endswith("_commentary"))
+                or (rc_gap == "" and raw_rc.endswith("json") and not raw_rc.endswith("_json"))
+                or match.start() == 0
+                or text[: match.start()].rstrip().endswith("assistant")
+            )
+            if not has_harmony_cue:
+                pos = brace_idx
+                continue
+            fn_name = _clean_harmony_stripped_name(
+                raw_rc,
+                strip_commentary=not bool(rc_mid),
+                allow_glued_json=(not bool(rc_mid) and rc_gap == ""),
+            )
+            if rc_mid and "commentary" not in rc_mid:
+                fn_name = _clean_harmony_stripped_name(
+                    fn_name,
+                    strip_commentary=True,
+                    allow_glued_json=False,
+                )
+
+        raw_json, end_idx = _extract_balanced_json_object(text, brace_idx)
+        if raw_json is None:
+            pos = brace_idx + 1
+            continue
+        pos = end_idx
+        if not _TOOL_NAME_RE.fullmatch(fn_name):
+            continue
+        try:
+            parsed = json.loads(raw_json)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            calls.append({"name": fn_name, "arguments": parsed})
+    return calls
 
 
 def _parse_gemma4_scalar(raw: str) -> Any:
@@ -1175,7 +1419,7 @@ def score_item(item: ToolUseItem, reply: str) -> dict[str, Any]:
             "errors": ["false tool invocation on non-call item"],
         }
 
-    text = reply.strip()
+    text = _extract_non_call_reply_text(reply)
     if item.expected_action == "abstain":
         passed = bool(text)
         return {

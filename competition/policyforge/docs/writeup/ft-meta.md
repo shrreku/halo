@@ -74,7 +74,7 @@ We report failed hypotheses alongside wins so judges and practitioners can see w
 
 ## Reproduction and artifacts
 
-- **Public fork branch**: **TODO-FINAL** (`sub/ft-meta` on direct public fork of `whitecircle/halo`, descending from `db5cca3f2f529557a50dc9c76d116469dfbbdb32`).
+- **Public fork branch**: **TODO-FINAL** (`sub/ft-meta` on direct public fork of `whitecircle/halo`, descending from `d18283633f241412d888c2d9a3c3858698be38bd`).
 - **Base model**: `meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7`
 - **Public adapter**: **TODO-FINAL** (`https://huggingface.co/shreku/...` + immutable 40-char commit SHA + `adapter_model.safetensors` SHA-256).
 - **Public dataset**: **TODO-FINAL** (`https://huggingface.co/datasets/shreku/pf-realworld-policyforge` + immutable commit SHA; see [PF-RealWorld dataset card](dataset-card.md)).

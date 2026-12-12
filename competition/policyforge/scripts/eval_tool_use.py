@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -44,11 +45,33 @@ def _commit() -> str | None:
     return res.stdout.strip() or None
 
 
+def _vllm_tool_use_params(backend):
+    """Preserve structural tool-call special tokens (Mistral [TOOL_CALLS]/[ARGS], Muse, Harmony) in vLLM."""
+    params = backend.params
+    needs_special = bool(
+        getattr(backend, "ministral_composite", False)
+        or getattr(backend, "muse_glimmer", False)
+        or getattr(backend, "gpt_oss", False)
+    )
+    if not needs_special:
+        return params
+    if hasattr(backend, "sampling_params"):
+        extra = dict(getattr(backend, "_sampling_extra", {}) or {})
+        extra["skip_special_tokens"] = False
+        return backend.sampling_params(temperature=0, max_tokens=backend.max_new_tokens, **extra)
+    if hasattr(params, "skip_special_tokens"):
+        cloned = copy.copy(params)
+        cloned.skip_special_tokens = False
+        return cloned
+    return params
+
+
 def _generate_rendered_prompts(backend, rendered_prompts: list[str], *, batch_size: int) -> list[str]:
     """Run local backend on pre-rendered chat-template prompts (native tool schemas preserved)."""
     replies: list[str] = []
     if hasattr(backend, "weights") and hasattr(backend, "tokenizer"):
         engine = getattr(backend, "engine", "")
+        vllm_params = _vllm_tool_use_params(backend) if engine == "vllm" else None
         for start in range(0, len(rendered_prompts), batch_size):
             batch_strs = rendered_prompts[start : start + batch_size]
             if engine == "vllm":
@@ -57,7 +80,7 @@ def _generate_rendered_prompts(backend, rendered_prompts: list[str], *, batch_si
                     for p in batch_strs
                 ]
                 results = backend.weights.generate(
-                    requests, backend.params, lora_request=backend.lora_request, use_tqdm=False
+                    requests, vllm_params, lora_request=backend.lora_request, use_tqdm=False
                 )
                 outputs = [r.outputs[0] for r in results]
                 backend.replies_at_token_limit += sum(

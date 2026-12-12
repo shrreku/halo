@@ -31,7 +31,10 @@ CATEGORIES = (
 
 _TOOL_CALL_TAG = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL | re.IGNORECASE)
 _MISTRAL_CALLS = re.compile(r"\[TOOL_CALLS\]\s*(.+)", re.DOTALL)
-_MISTRAL_NAMED = re.compile(r"([A-Za-z_][A-Za-z0-9_.-]*)\s*\[ARGS\]\s*(\{.*\})", re.DOTALL)
+_MISTRAL_NAMED_OPEN = re.compile(r"\[TOOL_CALLS\]\s*([A-Za-z_][A-Za-z0-9_.-]*)\s*\[ARGS\]\s*(?=\{)")
+_EOS_EDGE_TOKEN = r"(?:</s>|<s>|<\|endoftext\|>|<\|im_end\|>|<\|eot\|>|<\|eot_id\|>|<turn\|>|<eos>)"
+_TRAILING_EOS_RE = re.compile(rf"(?:{_EOS_EDGE_TOKEN}|\s)+$")
+_LEADING_EOS_RE = re.compile(rf"^(?:{_EOS_EDGE_TOKEN}|\s)+")
 _JSON_FENCE = re.compile(r"```(?:json)?\s*\n(.*?)\n```", re.DOTALL | re.IGNORECASE)
 _TOOL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 _JSON_INT_RE = re.compile(r"-?(?:0|[1-9][0-9]*)")
@@ -57,18 +60,18 @@ _MUSE_TERMINATOR = re.compile(r"<\|(?:eom|eot|endoftext)\|>")
 _MUSE_RECIP_RE = re.compile(r"(?:^|\s)to=([A-Za-z_][A-Za-z0-9_.-]*)")
 _MUSE_STRIPPED_INIT = re.compile(
     r"^to=(?:"
-    r"(?P<tool>[A-Za-z_][A-Za-z0-9_.-]*)[ \t\r\n]*(?=<atem\b)"
+    r"(?!(?:self|user|commentary)(?![A-Za-z0-9_.-]))(?P<tool>[A-Za-z_][A-Za-z0-9_.-]*)[ \t\r\n]*(?=<atem\b)"
     r"|(?P<chan>self|user|commentary)"
     r")"
 )
 _MUSE_STRIPPED_NEXT = re.compile(
     r"assistant[ \t]+to=(?:"
-    r"(?P<tool>[A-Za-z_][A-Za-z0-9_.-]*)[ \t\r\n]*(?=<atem\b)"
+    r"(?!(?:self|user|commentary)(?![A-Za-z0-9_.-]))(?P<tool>[A-Za-z_][A-Za-z0-9_.-]*)[ \t\r\n]*(?=<atem\b)"
     r"|(?P<chan>self|user|commentary)"
     r")"
 )
 _MALFORMED_CALL_PREFIX = re.compile(
-    r"^(?:<tool_call\b|<function=|<atem:function_calls\b|<atem:invoke\b)",
+    r"^(?:<tool_call\b|<function=|<atem:function_calls\b|<atem:invoke\b|\[TOOL_CALLS\])",
     re.IGNORECASE,
 )
 _MALFORMED_QWEN_INLINE = re.compile(r"<function=[^>\r\n]*>.*<parameter=", re.DOTALL)
@@ -837,6 +840,15 @@ def render_prompt(item: ToolUseItem, *, tokenizer=None) -> tuple[str, str]:
     messages = [{"role": "user", "content": item.prompt}]
     tool_names = [t["function"]["name"] for t in item.tools]
     if tokenizer is not None and callable(getattr(tokenizer, "apply_chat_template", None)):
+        tpl_kw: dict[str, Any] = {}
+        raw_tpl = getattr(tokenizer, "chat_template", None)
+        if isinstance(raw_tpl, str) and "strftime_now(" in raw_tpl:
+            try:
+                from .chat_template import eval_template
+
+                tpl_kw["chat_template"] = eval_template(raw_tpl)
+            except ValueError:
+                pass
         for extra in ({"enable_thinking": False}, {}):
             try:
                 rendered = tokenizer.apply_chat_template(
@@ -844,6 +856,7 @@ def render_prompt(item: ToolUseItem, *, tokenizer=None) -> tuple[str, str]:
                     tools=list(item.tools),
                     tokenize=False,
                     add_generation_prompt=True,
+                    **tpl_kw,
                     **extra,
                 )
                 if isinstance(rendered, str) and all(name in rendered for name in tool_names):
@@ -857,6 +870,7 @@ def render_prompt(item: ToolUseItem, *, tokenizer=None) -> tuple[str, str]:
                     fb_msgs,
                     tokenize=False,
                     add_generation_prompt=True,
+                    **tpl_kw,
                     **extra,
                 )
                 if isinstance(rendered, str):
@@ -903,8 +917,10 @@ def parse_tool_calls(
         return []
 
     # 0a. Structured Muse ATEM framing (to=self<|message|>...<|eom|><|start|>assistant to=...<|message|>...<|eot|>)
+    muse_framed = False
     is_muse_struct, muse_struct_calls, muse_user_body = _parse_muse_structured(text, schemas=schemas)
     if is_muse_struct:
+        muse_framed = True
         if muse_struct_calls:
             return muse_struct_calls
         if not muse_user_body or not muse_user_body.strip():
@@ -924,6 +940,7 @@ def parse_tool_calls(
             # 0c. Stripped-token Muse framing (to=self...assistant to=<tool|user>...)
             is_muse_stripped, muse_stripped_calls, muse_stripped_user = _parse_muse_stripped(text, schemas=schemas)
             if is_muse_stripped:
+                muse_framed = True
                 if muse_stripped_calls:
                     return muse_stripped_calls
                 if not muse_stripped_user or not muse_stripped_user.strip():
@@ -941,6 +958,10 @@ def parse_tool_calls(
                     if m_asst is not None:
                         text = text[m_asst.start() :]
 
+    text = _strip_edge_eos(text)
+    if not text:
+        return []
+
     calls: list[dict[str, Any]] = []
 
     # 1. <tool_call>...</tool_call> blocks (JSON, Qwen XML, or Muse ATEM XML)
@@ -953,7 +974,7 @@ def parse_tool_calls(
                 xml_calls = _parse_qwen_xml_calls(block, schemas=schemas)
                 if xml_calls:
                     calls.extend(xml_calls)
-                else:
+                elif not muse_framed:
                     atem_calls = _parse_atem_calls(block, schemas=schemas)
                     if atem_calls:
                         calls.extend(atem_calls)
@@ -966,28 +987,10 @@ def parse_tool_calls(
         if calls:
             return calls
 
-    # 2. Mistral [TOOL_CALLS] syntax (JSON list or name[ARGS]{...})
-    m_mistral = _MISTRAL_CALLS.search(text)
-    if m_mistral:
-        body = m_mistral.group(1).strip()
-        try:
-            parsed = json.loads(body)
-            items = parsed if isinstance(parsed, list) else [parsed]
-            for item in items:
-                norm = _normalize_call_obj(item)
-                if norm is not None:
-                    calls.append(norm)
-            if calls:
-                return calls
-        except ValueError:
-            m_named = _MISTRAL_NAMED.search(body)
-            if m_named:
-                try:
-                    args = json.loads(m_named.group(2))
-                    if isinstance(args, dict):
-                        return [{"name": m_named.group(1), "arguments": args}]
-                except ValueError:
-                    pass
+    # 2. Mistral [TOOL_CALLS] syntax (JSON list or one/more [TOOL_CALLS]name[ARGS]{...})
+    mistral_calls = _parse_mistral_calls(text)
+    if mistral_calls:
+        return mistral_calls
 
     # 3. Bare JSON object/array
     if text.startswith("{") or text.startswith("["):
@@ -1004,9 +1007,11 @@ def parse_tool_calls(
             pass
 
     # 4. Muse ATEM XML (<atem:function_calls><atem:invoke ...>...</atem:invoke></atem:function_calls>)
-    atem_calls = _parse_atem_calls(text, schemas=schemas)
-    if atem_calls:
-        return atem_calls
+    # Never credit ATEM XML leaked onto Muse's to=user channel as a native tool call.
+    if not muse_framed:
+        atem_calls = _parse_atem_calls(text, schemas=schemas)
+        if atem_calls:
+            return atem_calls
 
     # 5. Qwen3.5/Qwen4 native XML (<function=NAME><parameter=KEY>VAL</parameter></function>)
     qwen_xml_calls = _parse_qwen_xml_calls(text, schemas=schemas)
@@ -1047,6 +1052,11 @@ def parse_tool_calls(
     harmony_stripped = _parse_harmony_stripped_calls(text)
     if harmony_stripped:
         return harmony_stripped
+
+    # 10. Stripped-token Mistral-3 fallback: exact declared-tool-anchored fn{...} ONLY when schemas provided
+    mistral_stripped = _parse_mistral_stripped_calls(text, schemas=schemas)
+    if mistral_stripped:
+        return mistral_stripped
 
     return []
 
@@ -1123,9 +1133,109 @@ def _extract_stripped_harmony_final(text: str) -> str | None:
     return text[final_idx + len("assistantfinal") :].strip()
 
 
+def _strip_edge_eos(text: str) -> str:
+    """Strip leading/trailing EOS/BOS special tokens emitted under skip_special_tokens=False."""
+    cleaned = _LEADING_EOS_RE.sub("", text)
+    cleaned = _TRAILING_EOS_RE.sub("", cleaned)
+    return cleaned.strip()
+
+
+def _parse_mistral_calls(text: str) -> list[dict[str, Any]]:
+    """Parse Mistral [TOOL_CALLS] replies (one or more [TOOL_CALLS]fn[ARGS]{...} or JSON list/obj)."""
+    if "[TOOL_CALLS]" not in text:
+        return []
+    calls: list[dict[str, Any]] = []
+    pos = 0
+    while pos < len(text):
+        m_named = _MISTRAL_NAMED_OPEN.search(text, pos)
+        if m_named is None:
+            break
+        fn_name = m_named.group(1)
+        brace_idx = m_named.end()
+        raw_json, end_idx = _extract_balanced_json_object(text, brace_idx)
+        if raw_json is None:
+            return []
+        try:
+            args = json.loads(raw_json)
+        except ValueError:
+            return []
+        if not isinstance(args, dict):
+            return []
+        calls.append({"name": fn_name, "arguments": args})
+        pos = end_idx
+    if calls:
+        return calls
+
+    m_mistral = _MISTRAL_CALLS.search(text)
+    if m_mistral is None:
+        return []
+    body = _strip_edge_eos(m_mistral.group(1))
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return []
+    items = parsed if isinstance(parsed, list) else [parsed]
+    for item in items:
+        norm = _normalize_call_obj(item)
+        if norm is not None:
+            calls.append(norm)
+    return calls
+
+
+def _parse_mistral_stripped_calls(
+    text: str, *, schemas: dict[str, dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """Parse Mistral-3 calls when skip_special_tokens=True stripped [TOOL_CALLS]/[ARGS] -> fn{...}.
+
+    Strictly anchored to declared tool names in `schemas` and requires the ENTIRE trimmed reply to
+    consist solely of one or more `<declared_tool>{<valid_json_dict>}` segments (0 prose false positives).
+    """
+    if not schemas:
+        return []
+    cleaned = _strip_edge_eos(text)
+    if not cleaned:
+        return []
+    # Longest names first so prefix-overlapping tool names match greedily and deterministically.
+    names = sorted((n for n in schemas if isinstance(n, str) and _TOOL_NAME_RE.fullmatch(n)), key=len, reverse=True)
+    if not names:
+        return []
+    calls: list[dict[str, Any]] = []
+    pos = 0
+    n = len(cleaned)
+    while pos < n:
+        while pos < n and cleaned[pos].isspace():
+            pos += 1
+        if pos >= n:
+            break
+        matched_name: str | None = None
+        for name in names:
+            if cleaned.startswith(name, pos):
+                after = pos + len(name)
+                while after < n and cleaned[after] in (" ", "\t"):
+                    after += 1
+                if after < n and cleaned[after] == "{":
+                    matched_name = name
+                    brace_idx = after
+                    break
+        if matched_name is None:
+            return []
+        raw_json, end_idx = _extract_balanced_json_object(cleaned, brace_idx)
+        if raw_json is None:
+            return []
+        try:
+            args = json.loads(raw_json)
+        except ValueError:
+            return []
+        if not isinstance(args, dict):
+            return []
+        calls.append({"name": matched_name, "arguments": args})
+        pos = end_idx
+    return calls
+
+
 def _clean_non_call_text(text: str) -> str:
-    """Reject malformed raw XML tool-call attempts so they never falsely pass abstain/clarify."""
-    cleaned = text.strip()
+    """Reject malformed raw XML/Mistral tool-call attempts and EOS-only replies on abstain/clarify."""
+    cleaned = _strip_edge_eos(text)
     if not cleaned:
         return ""
     if _MALFORMED_CALL_PREFIX.match(cleaned):
@@ -1263,6 +1373,8 @@ def _parse_gemma4_scalar(raw: str) -> Any:
     val = raw.strip()
     if not val:
         return ""
+    if val.startswith('<|"|>') and val.endswith('<|"|>') and len(val) >= 10:
+        return val[5:-5]
     if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
         try:
             return json.loads(val) if val.startswith('"') else ast.literal_eval(val)

@@ -1,0 +1,51 @@
+# R5 SMPO. Run the same dataset with seed/data_seed 303 and then 101.
+model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
+model_revision: fb3313d27dd71163eb24636a1845883489b542f2
+use_liger_kernel: false
+chat_template: competition/policyforge/recipes/ministral3-chat-template-pinned.jinja
+force_chat_template: true
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+# Language tower only: a name list would also adapt the Pixtral tower and the projector.
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+dataset: data/ministral-r5/ministral-r5-pairs.jsonl
+beta: 1.0
+target_margin: 0.4
+initial_margin: 0.1
+loss_type: smooth_lower_bound
+# Keep CE on verified chosen replies, including when the rejected fence looks clean.
+chosen_sft_ratio: 1.0
+max_length: 2816
+max_prompt_length: 1792
+remove_unused_columns: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 1
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.10
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+# Fractional save interval is resolved from total optimizer steps. Halo also saves the final step.
+save_strategy: steps
+save_steps: 0.5
+save_only_model: true
+eval_strategy: "no"
+# HF Jobs and Modal override this with runs/<run-id>/checkpoints.
+output_dir: checkpoints/ministral3-8b-r5-smpo
+logging_steps: 5
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

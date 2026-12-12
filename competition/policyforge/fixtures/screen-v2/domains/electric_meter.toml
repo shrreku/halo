@@ -1,0 +1,113 @@
+source = "https://powerlines.seattle.gov/2026/04/15/residential-time-of-use-rate-coming-may-2026/"
+
+[[policies]]
+edit_kind = "override"
+structures = ["progressive_rounding", "composed_fees", "ordered_rules", "precedence_override"]
+note = "The free allowance is consumed in a different order. Rounding is on individual charges, with the levy based on remaining energy."
+fields = [
+ {name="peak", type="int", unit="Wh", description="Peak consumption in watt-hours for this billing record, nonnegative."},
+ {name="night", type="int", unit="Wh", description="Night consumption in watt-hours for this billing record, nonnegative."},
+ {name="aid", type="bool", description="Account receives the energy allowance."},
+ {name="levy", type="bool", description="The service address is in the levy area."},
+]
+policy = '''
+Residential pilot | Two-register statement
+
+(a) Allowance. Participating households have 2 kWh of energy forgiven every statement. Spend the allowance @edit@. Allowance above the statement usage expires.
+
+(b) Energy. On the peak register, bill the first 1.5 kWh left after (a) at 17 cents per kWh and the rest at 24.5 cents per kWh. On the night register bill all remaining usage at 8.5 cents per kWh. Bill fractional kWh proportionally from the exact meter readings. Round each register's extended charge separately to the nearest cent with halves rounded up.
+
+(c) Statement. Add 39 cents for service. In the levy area, also add 2 cents for every started kWh of total billable energy from (b). Return the statement total in cents.
+'''
+old_clause = "on night use first, carrying any remainder to peak"
+new_clause = "on peak use first, carrying any remainder to night"
+strata = ["priority","boundary","scope","coverage","boundary","ordinary","exception","ordinary"]
+witnesses = [
+ [2000,2000,true,false,77,56],
+ [2001,2000,true,true,83,62],
+ [500,2000,true,false,48,43],
+ [2000,500,true,true,50,45],
+ [1500,2500,true,true,73,60],
+ [3500,2500,true,true,126,94],
+ [3501,1000,true,false,89,74],
+ [3000,500,true,true,69,64],
+ [2000,2000,false,false,94,94],
+ [2001,2000,false,true,104,104],
+ [500,1500,true,false,39,39],
+ [2000,0,true,true,39,39],
+ [0,2500,true,true,45,45],
+ [3500,2500,false,true,147,147],
+ [3501,0,true,false,65,65],
+ [0,500,true,true,39,39],
+]
+old_code = '''
+        peak = max(0, peak - max(0, 2000 - night))
+        night = max(0, night - 2000)'''
+new_code = '''
+        night = max(0, night - max(0, 2000 - peak))
+        peak = max(0, peak - 2000)'''
+program = '''
+def decide(case):
+    peak = case["peak"]
+    night = case["night"]
+    if case["aid"]:
+@edit@
+    peak_charge = (34 * min(1500, peak) + 49 * max(0, peak - 1500) + 1000) // 2000
+    night_charge = (17 * night + 1000) // 2000
+    levy = 2 * ((peak + night + 999) // 1000) if case["levy"] else 0
+    return 39 + peak_charge + night_charge + levy
+'''
+
+[[policies]]
+edit_kind = "boundary"
+structures = ["date_windows", "ordered_rules", "scoped_exceptions", "precedence_override", "defaults"]
+note = "An alert extends peak into the late band, but never trumps holidays, nonparticipants or overnight rates."
+outputs = ["flat","low","shoulder","peak"]
+fields = [
+ {name="minute", type="int", description="Local minutes after midnight, from 0 through 1439."},
+ {name="day", type="enum", values=["weekday","saturday","sunday"], description="Day of week at this reading."},
+ {name="holiday", type="bool", description="The date is a district-observed holiday."},
+ {name="alert", type="bool", description="There is an active grid alert for this date."},
+ {name="enrolled", type="bool", description="Account is on the time-of-use plan."},
+]
+policy = '''
+Meter room / Select the price band
+
+Accounts outside the plan use flat rates whatever the clock says. For enrolled accounts, midnight up to but excluding 6 a.m. always gets the low band. On Sundays and observed holidays, use shoulder for the entire remainder of the day. On other days use peak from 5 p.m. until 9 p.m., including the start and excluding the end. @edit@ All enrolled daytime readings not placed so far are shoulder.
+'''
+old_clause = "The alert flag is displayed for information and does not change the price band."
+new_clause = "During grid alerts on ordinary weekdays only, extend the end of peak to 10:30 p.m., excluding 10:30 itself."
+strata = ["boundary","boundary","ordinary","scope","priority","exception","coverage","ordinary"]
+witnesses = [
+ [1260,"weekday",false,true,true,"shoulder","peak"],
+ [1349,"weekday",false,true,true,"shoulder","peak"],
+ [1261,"weekday",false,true,true,"shoulder","peak"],
+ [1280,"weekday",false,true,true,"shoulder","peak"],
+ [1300,"weekday",false,true,true,"shoulder","peak"],
+ [1310,"weekday",false,true,true,"shoulder","peak"],
+ [1335,"weekday",false,true,true,"shoulder","peak"],
+ [1348,"weekday",false,true,true,"shoulder","peak"],
+ [1259,"weekday",false,true,true,"peak","peak"],
+ [1350,"weekday",false,true,true,"shoulder","shoulder"],
+ [1261,"weekday",false,false,true,"shoulder","shoulder"],
+ [1280,"saturday",false,true,true,"shoulder","shoulder"],
+ [1300,"weekday",true,true,true,"shoulder","shoulder"],
+ [1310,"sunday",false,true,true,"shoulder","shoulder"],
+ [1335,"weekday",false,true,false,"flat","flat"],
+ [359,"weekday",false,true,true,"low","low"],
+]
+old_code = "1260"
+new_code = '1350 if case["alert"] and day == "weekday" else 1260'
+program = '''
+def decide(case):
+    if not case["enrolled"]:
+        return "flat"
+    minute = case["minute"]
+    if minute < 360:
+        return "low"
+    day = case["day"]
+    if day == "sunday" or case["holiday"]:
+        return "shoulder"
+    end = @edit@
+    return "peak" if 1020 <= minute < end else "shoulder"
+'''

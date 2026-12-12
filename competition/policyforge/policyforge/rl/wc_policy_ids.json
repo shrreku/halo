@@ -1,0 +1,11 @@
+{
+  "condition": "pf-compiler-quality",
+  "environment_id": "d3f5048f-90da-4d2d-b19f-5de24c62e0b5",
+  "policies": {
+    "pf-compiler-addresses-every-clause": "c0f979ac-3296-4bd5-a7d3-ede1ca350517",
+    "pf-compiler-no-constant-stub": "71e8d698-d9a0-4de5-b2f3-bfe70f597f56",
+    "pf-compiler-no-truncation-or-loop": "160f278b-977b-47fc-a25d-5bd4fa600a8b",
+    "pf-compiler-no-unstated-prerequisites": "6d3d9111-0b66-4a35-89b7-c1db97f58dc1"
+  },
+  "region": "us"
+}

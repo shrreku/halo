@@ -1,0 +1,45 @@
+{
+  "version": "b6-v2",
+  "split": "dev",
+  "slices": {
+    "ifeval": {
+      "repo": "google/IFEval",
+      "revision": "966cd89545d6b6acfd7638bc708b98261ca58e84",
+      "source_file": "ifeval_input_data.jsonl",
+      "source_sha256": "6a85310ca8ce15eff755aa08a3a4ff931c7e273e7515ebb3c492ea85fd8288f2",
+      "sha256": "238379121a6edc150698060c54fd5e962499261821309ab2fee0a1373c88a4bd",
+      "count": 42,
+      "requested_count": 100,
+      "eligible_counts": {
+        "dev": 42,
+        "final": 53
+      }
+    },
+    "gsm8k": {
+      "repo": "openai/gsm8k",
+      "revision": "740312add88f781978c0658806c59bc2815b9866",
+      "source_file": "main/test-00000-of-00001.parquet",
+      "source_sha256": "ee7b8da9e381df27b9e3f7758a159ab2bdaa4dbaa910546cbbc47e0cb44e4f59",
+      "sha256": "e1271d56aff792b3ff5267f615a7cfaa501f04606721ecbe2987d7ad79ec86cd",
+      "count": 200,
+      "requested_count": 200,
+      "eligible_counts": {
+        "dev": 646,
+        "final": 673
+      }
+    },
+    "mmlu_pro": {
+      "repo": "TIGER-Lab/MMLU-Pro",
+      "revision": "b189ec765aa7ed75c8acfea42df31fdae71f97be",
+      "source_file": "data/test-00000-of-00001.parquet",
+      "source_sha256": "0e24a191921c2f453518a537a8b2117bd137e7714d4ef1565e9ba06c1ecb9ad8",
+      "sha256": "ae39cf2012e0b4a39e2048d396421e0cb884dbfd665e0c0142436f67d9b26f93",
+      "count": 200,
+      "requested_count": 200,
+      "eligible_counts": {
+        "dev": 5994,
+        "final": 6038
+      }
+    }
+  }
+}

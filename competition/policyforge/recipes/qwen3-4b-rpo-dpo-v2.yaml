@@ -1,0 +1,56 @@
+# RPO-style DPO (scripts/training/preference/dpo.py): sigmoid DPO plus 0.3x NLL on the chosen reply, on a fresh LoRA
+# over the pinned E0 base. Under PEFT the reference is the base with adapters disabled, so no second copy loads.
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+model_revision: cdbee75f17c01a7cc42f958dc650907174af0554
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# Bucket-relative on HF Jobs (pass --dataset data/train-sweep/dpo.jsonl); a hub ID in the public rerun.
+# Rows: prompt, chosen (C1-verified program), rejected (failing program), conversational.
+dataset: data/train-sweep/dpo.jsonl
+loss_type:
+- sigmoid
+- sft
+loss_weights:
+- 1.0
+- 0.3
+beta: 0.1
+# TRL truncates prompt + completion to max_length (keep_start); Qwen prompts reach ~800 tokens.
+max_length: 2048
+remove_unused_columns: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 1
+learning_rate: 5.0e-06
+lr_scheduler_type: cosine
+warmup_steps: 0
+average_tokens_across_devices: true
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+save_strategy: epoch
+save_only_model: true
+eval_strategy: "no"
+# HF Jobs and Modal override this with runs/<run-id>/checkpoints.
+output_dir: checkpoints/qwen3-4b-rpo-dpo-v2
+logging_steps: 5
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2

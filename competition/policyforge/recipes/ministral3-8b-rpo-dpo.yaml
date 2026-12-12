@@ -1,0 +1,54 @@
+# RPO-style DPO (scripts/training/preference/dpo.py) on Ministral 3 8B: sigmoid DPO plus 0.3x NLL on the chosen
+# reply, on a language-tower LoRA. Under PEFT the reference is the base with adapters disabled (no second copy).
+model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
+model_revision: fb3313d27dd71163eb24636a1845883489b542f2
+# The shipped template with its date call pinned to the date eval uses (policyforge/eval/chat_template.py).
+chat_template: competition/policyforge/recipes/ministral3-chat-template-pinned.jinja
+force_chat_template: true
+use_liger_kernel: false               # Liger has no applier for the mistral3 composite
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+# Language tower only: a name list would also adapt the Pixtral tower and the projector.
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# Bucket-relative on HF Jobs (pass --dataset data/rpo/ministral3-8b-dpo.jsonl); a hub ID in the public rerun.
+# Rows: prompt, chosen (C1-verified program), rejected (failing program), conversational.
+dataset: data/rpo/ministral3-8b-dpo.jsonl
+loss_type:
+- sigmoid
+- sft
+loss_weights:
+- 1.0
+- 0.3
+beta: 0.1
+# Native Ministral rendering reaches 2120 tokens on c2-v6 train; TRL truncates prompt + completion keep_start.
+max_length: 3072
+remove_unused_columns: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 1
+learning_rate: 5.0e-06
+lr_scheduler_type: cosine
+warmup_steps: 0
+average_tokens_across_devices: true
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+save_strategy: epoch
+save_only_model: true
+eval_strategy: "no"
+# HF Jobs and Modal override this with runs/<run-id>/checkpoints.
+output_dir: checkpoints/ministral3-8b-rpo-dpo
+logging_steps: 5
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2

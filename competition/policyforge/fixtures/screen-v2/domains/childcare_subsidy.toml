@@ -1,0 +1,114 @@
+source = "https://www.dcyf.wa.gov/services/earlylearning-childcare/getting-help/wccc"
+
+[[policies]]
+edit_kind = "override"
+structures = ["composed_fees", "progressive_rounding", "precedence_override", "scoped_exceptions"]
+note = "The voucher moves from the computed income share to the capped household charge, with no reduction of the after-hours charge."
+fields = [
+ {name="income", type="int", unit="cents", description="Countable monthly household income, nonnegative."},
+ {name="children", type="int", description="Count of covered children, at least one."},
+ {name="provider", type="int", unit="cents", description="Provider's covered charge for the month, nonnegative."},
+ {name="voucher", type="bool", description="Household holds a supplemental voucher."},
+ {name="after_hours", type="bool", description="Provider billed the household for after-hours supervision."},
+]
+policy = '''
+Family share | Monthly bill
+
+1. Disregard the first $600 of monthly income. Assess 3% on the next $400 of income, then 6% on anything above $1,000. Bill only on used portions of these bands. Add before rounding down to cents.
+2. Multiply by the number of covered children. The family share cannot exceed the provider's covered charge.
+3. @edit@
+4. Add $9 for after-hours supervision, once per household when applicable. This is outside the provider cap and paid even if the remaining family share is zero. Return the final cents owed.
+'''
+old_clause = "For voucher holders, deduct $7 from the amount in step 1 (down to zero) before multiplying in step 2."
+new_clause = "For voucher holders, complete step 2 first and then deduct $7 from the capped household share (down to zero)."
+strata = ["priority","boundary","scope","coverage","ordinary","exception","ordinary","boundary"]
+witnesses = [
+ [100000,2,9000,true,false,1000,1700],
+ [100001,3,9000,true,true,2400,3800],
+ [120000,1,1000,true,false,1000,300],
+ [160000,2,4800,true,true,5700,5000],
+ [80000,3,1950,true,false,0,1100],
+ [83367,2,8888,true,false,2,702],
+ [100020,1,1199,true,false,501,499],
+ [110000,4,1000,true,false,1000,300],
+ [100000,2,9000,false,false,2400,2400],
+ [100001,1,9000,true,true,1400,1400],
+ [120000,1,9000,true,false,1700,1700],
+ [160000,2,0,true,true,900,900],
+ [60000,3,1950,true,false,0,0],
+ [83367,2,8888,false,false,1402,1402],
+ [100020,1,1199,false,false,1199,1199],
+ [110000,4,1000,false,false,1000,1000],
+]
+old_code = '''
+    if case["voucher"]:
+        share = max(0, share - 700)
+    total = min(case["provider"], share * case["children"])'''
+new_code = '''
+    total = min(case["provider"], share * case["children"])
+    if case["voucher"]:
+        total = max(0, total - 700)'''
+program = '''
+def decide(case):
+    income = case["income"]
+    band_one = max(0, min(40000, income - 60000))
+    band_two = max(0, income - 100000)
+    share = (3 * band_one + 6 * band_two) // 100
+@edit@
+    return total + (900 if case["after_hours"] else 0)
+'''
+
+[[policies]]
+edit_kind = "relax"
+structures = ["ordered_rules", "date_windows", "defaults", "scoped_exceptions", "precedence_override"]
+note = "A provider closure alters the length of the renewal gap. Count only its intersection with the gap when testing continuity."
+outputs = ["deny","verify","continuous","new_award"]
+fields = [
+ {name="end_day", type="int", description="Final covered day on the current award, on the county clock."},
+ {name="start_day", type="int", description="First day of the requested award, same clock, later than the final covered day."},
+ {name="close_start", type="int", description="First day of a verified provider closure, on the same clock."},
+ {name="close_end", type="int", description="Last day of that closure, inclusive and at or after its first day."},
+ {name="eligible", type="bool", description="Household satisfies program income and residency rules."},
+ {name="verified", type="bool", description="Provider has verified the new placement."},
+]
+policy = '''
+Renewal review | Continuity of care
+
+Deny an ineligible household first. For an eligible household with unverified placement, route to verification. All remaining cases get an award.
+
+Count the full calendar days between the two awards. The last covered day and first new day are both covered, so neither is in the gap. @edit@ If the count is at most three, mark the award continuous; otherwise enter it as a new award.
+'''
+old_clause = "Count all gap days, including provider closure days."
+new_clause = "Leave the days of the verified provider closure out of the count, but only those closure days that fall in the gap."
+strata = ["boundary","scope","boundary","exception","coverage","ordinary","priority","ordinary"]
+witnesses = [
+ [0,5,1,1,true,true,"new_award","continuous"],
+ [10,20,1,16,true,true,"new_award","continuous"],
+ [-10,-3,-6,1,true,true,"new_award","continuous"],
+ [0,100,1,96,true,true,"new_award","continuous"],
+ [7,13,8,12,true,true,"new_award","continuous"],
+ [0,7,3,6,true,true,"new_award","continuous"],
+ [0,7,1,3,true,true,"new_award","continuous"],
+ [10,69,2,68,true,true,"new_award","continuous"],
+ [0,5,0,0,true,true,"new_award","new_award"],
+ [10,20,1,15,true,true,"new_award","new_award"],
+ [-10,-3,-5,1,true,true,"new_award","new_award"],
+ [0,100,1,95,true,true,"new_award","new_award"],
+ [7,11,8,12,true,true,"continuous","continuous"],
+ [0,7,3,6,true,false,"verify","verify"],
+ [0,7,1,3,false,false,"deny","deny"],
+ [10,69,69,70,true,true,"new_award","new_award"],
+]
+old_code = "0"
+new_code = 'max(0, min(start - 1, case["close_end"]) - max(end + 1, case["close_start"]) + 1)'
+program = '''
+def decide(case):
+    if not case["eligible"]:
+        return "deny"
+    if not case["verified"]:
+        return "verify"
+    start = case["start_day"]
+    end = case["end_day"]
+    closed = @edit@
+    return "continuous" if start - end - 1 - closed <= 3 else "new_award"
+'''

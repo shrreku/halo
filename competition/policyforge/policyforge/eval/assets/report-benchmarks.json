@@ -1,0 +1,297 @@
+{
+  "files": {
+    "legalbench/data/insurance_policy_interpretation/test.tsv": {
+      "bytes": 69987,
+      "sha256": "3efa5129cb7a48ccdfe7c98e684748fb73141b87e10509b78008a53e06be708b",
+      "url": "https://huggingface.co/datasets/nguha/legalbench/resolve/daec8237410aa23e3faf4bc41ad8b3a7e1696826/data/insurance_policy_interpretation/test.tsv"
+    },
+    "legalbench/data/insurance_policy_interpretation/train.tsv": {
+      "bytes": 3117,
+      "sha256": "c19d8ba6a0b57738aeeab0512783cb632e3e4dd845eb1574789125ef03c7394a",
+      "url": "https://huggingface.co/datasets/nguha/legalbench/resolve/daec8237410aa23e3faf4bc41ad8b3a7e1696826/data/insurance_policy_interpretation/train.tsv"
+    },
+    "legalbench/data/opp115_policy_change/test.tsv": {
+      "bytes": 160301,
+      "sha256": "eec066cfb2c54f7040bf5c6d759951e2a9dc53281810279a4e4518f149f5b27d",
+      "url": "https://huggingface.co/datasets/nguha/legalbench/resolve/daec8237410aa23e3faf4bc41ad8b3a7e1696826/data/opp115_policy_change/test.tsv"
+    },
+    "legalbench/data/opp115_policy_change/train.tsv": {
+      "bytes": 3628,
+      "sha256": "a00f4f12c1457180c25605462daecf67c4f5764acb074cf8766edb3cde1384ab",
+      "url": "https://huggingface.co/datasets/nguha/legalbench/resolve/daec8237410aa23e3faf4bc41ad8b3a7e1696826/data/opp115_policy_change/train.tsv"
+    },
+    "legalbench/data/privacy_policy_entailment/test.tsv": {
+      "bytes": 3128219,
+      "sha256": "2a7af6965640f42008b2f5cee0e6f1b32808e2cffe4789030464fbf075f20e5e",
+      "url": "https://huggingface.co/datasets/nguha/legalbench/resolve/daec8237410aa23e3faf4bc41ad8b3a7e1696826/data/privacy_policy_entailment/test.tsv"
+    },
+    "legalbench/data/privacy_policy_entailment/train.tsv": {
+      "bytes": 6224,
+      "sha256": "4c08ef9c24eba5aef48d25e5e240d38d4cba778e125a099886aa5a1854b2b755",
+      "url": "https://huggingface.co/datasets/nguha/legalbench/resolve/daec8237410aa23e3faf4bc41ad8b3a7e1696826/data/privacy_policy_entailment/train.tsv"
+    },
+    "legalbench/data/sara_entailment/test.tsv": {
+      "bytes": 220182,
+      "sha256": "f1b2334ea027e5739e7e306e501fefe9ad3d81caea2f25563e3481401190df9e",
+      "url": "https://huggingface.co/datasets/nguha/legalbench/resolve/daec8237410aa23e3faf4bc41ad8b3a7e1696826/data/sara_entailment/test.tsv"
+    },
+    "legalbench/data/sara_entailment/train.tsv": {
+      "bytes": 2499,
+      "sha256": "9ce731dcb144dd4bc81fcb9d2f3e46ad6d0e12951cda7372967e9373c53e04ff",
+      "url": "https://huggingface.co/datasets/nguha/legalbench/resolve/daec8237410aa23e3faf4bc41ad8b3a7e1696826/data/sara_entailment/train.tsv"
+    },
+    "legalbench/evaluation.py": {
+      "bytes": 13230,
+      "sha256": "7bbae257d64ea9f29d97a25d92bbfca4343f3d2d495fd5c724f75b3ab0671e1a",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/evaluation.py"
+    },
+    "legalbench/tasks/insurance_policy_interpretation/README.md": {
+      "bytes": 2010,
+      "sha256": "73fb37956d3363558a3a37ebaa5eccb0b0255d5892df62ce73a8545a2561d16e",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/insurance_policy_interpretation/README.md"
+    },
+    "legalbench/tasks/insurance_policy_interpretation/base_prompt.txt": {
+      "bytes": 3353,
+      "sha256": "bbe47017a9d90e3d4a9f9bcc404ddce420ba5111bdd7303236a378ba1ae6e5aa",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/insurance_policy_interpretation/base_prompt.txt"
+    },
+    "legalbench/tasks/insurance_policy_interpretation/base_prompt_wo_example.txt": {
+      "bytes": 189,
+      "sha256": "6c7149de1ae1cbc432c1aebfd12032bd0111eb70332b93723d7a75fd27a6bd8b",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/insurance_policy_interpretation/base_prompt_wo_example.txt"
+    },
+    "legalbench/tasks/insurance_policy_interpretation/train.tsv": {
+      "bytes": 3117,
+      "sha256": "c19d8ba6a0b57738aeeab0512783cb632e3e4dd845eb1574789125ef03c7394a",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/insurance_policy_interpretation/train.tsv"
+    },
+    "legalbench/tasks/opp115_policy_change/README.md": {
+      "bytes": 1728,
+      "sha256": "fbb1ce05f8b1b56ea168c0c4e895fb89baa065895ea295461257b0b0ab48b886",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/opp115_policy_change/README.md"
+    },
+    "legalbench/tasks/opp115_policy_change/base_prompt.txt": {
+      "bytes": 1361,
+      "sha256": "0015bfad516e39c45ebd93aca34eb4572c7f3bb1f1b53bc12aa6fc8e80356b17",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/opp115_policy_change/base_prompt.txt"
+    },
+    "legalbench/tasks/opp115_policy_change/test.tsv": {
+      "bytes": 160301,
+      "sha256": "eec066cfb2c54f7040bf5c6d759951e2a9dc53281810279a4e4518f149f5b27d",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/opp115_policy_change/test.tsv"
+    },
+    "legalbench/tasks/opp115_policy_change/train.tsv": {
+      "bytes": 3628,
+      "sha256": "a00f4f12c1457180c25605462daecf67c4f5764acb074cf8766edb3cde1384ab",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/opp115_policy_change/train.tsv"
+    },
+    "legalbench/tasks/privacy_policy_entailment/README.md": {
+      "bytes": 1652,
+      "sha256": "3463752ced78af1906c26f2614551e6d4a982d192199681012948c60550af6ea",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/privacy_policy_entailment/README.md"
+    },
+    "legalbench/tasks/privacy_policy_entailment/base_prompt.txt": {
+      "bytes": 6510,
+      "sha256": "1f81db593e02c3194deb9ecd960146740cf63f3a7416717036c027d3458f3c13",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/privacy_policy_entailment/base_prompt.txt"
+    },
+    "legalbench/tasks/privacy_policy_entailment/train.tsv": {
+      "bytes": 6224,
+      "sha256": "4c08ef9c24eba5aef48d25e5e240d38d4cba778e125a099886aa5a1854b2b755",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/privacy_policy_entailment/train.tsv"
+    },
+    "legalbench/tasks/sara_entailment/README.md": {
+      "bytes": 2273,
+      "sha256": "52d17f981435aa11883f7af20582eb2f234d21c36882ca6787d1c391ac0a3d29",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/sara_entailment/README.md"
+    },
+    "legalbench/tasks/sara_entailment/base_prompt.txt": {
+      "bytes": 1523,
+      "sha256": "e5c59f0d8bed258dfdb537f134bb8020a133b3ba039e76ac56edb34dd01bbabf",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/sara_entailment/base_prompt.txt"
+    },
+    "legalbench/tasks/sara_entailment/train.tsv": {
+      "bytes": 2499,
+      "sha256": "9ce731dcb144dd4bc81fcb9d2f3e46ad6d0e12951cda7372967e9373c53e04ff",
+      "url": "https://raw.githubusercontent.com/HazyResearch/legalbench/b46bf4ffae90524b2b72aaa30e7745fe9db64481/tasks/sara_entailment/train.tsv"
+    },
+    "rulearena/LICENSE": {
+      "bytes": 1068,
+      "sha256": "092b7bdd17849a625533c288b1bbb03a95bb5dfd9324f4aa4990222fa2bf950f",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/LICENSE"
+    },
+    "rulearena/README.md": {
+      "bytes": 4145,
+      "sha256": "0a3b1071c3cc27c3e837d586abd72dc2792d45f80a2100fb5773f5104adf3ec4",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/README.md"
+    },
+    "rulearena/airline/auto_test.py": {
+      "bytes": 15670,
+      "sha256": "445eef96c24b59807958ed8728d3ed3b7687186d6b184ba76bf79f55b6e315d5",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/auto_test.py"
+    },
+    "rulearena/airline/compute_answer.py": {
+      "bytes": 5731,
+      "sha256": "5d1703f35df56ef2cbcb38f4eeb43c418feef4200c247e7894cd6b4846f80a14",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/compute_answer.py"
+    },
+    "rulearena/airline/fee_tables/bag_1/0.csv": {
+      "bytes": 534,
+      "sha256": "c45ebc4609403656e542ea7691500703921107571b01b2c1d1b79999f758677b",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/fee_tables/bag_1/0.csv"
+    },
+    "rulearena/airline/fee_tables/bag_1/1.csv": {
+      "bytes": 533,
+      "sha256": "8a43e162de7497aa63e449cad31593fc9288c53888e21a90f4564baca132b7c8",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/fee_tables/bag_1/1.csv"
+    },
+    "rulearena/airline/fee_tables/bag_2/0.csv": {
+      "bytes": 587,
+      "sha256": "df0f600a5549887cdbc10516aefb62d41f14008af4813242967467e302438371",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/fee_tables/bag_2/0.csv"
+    },
+    "rulearena/airline/fee_tables/bag_2/1.csv": {
+      "bytes": 583,
+      "sha256": "9aca4bc0e03afc2c24099e18c2568a8ebf6944e03ec7282b31fecf5cc6faf8f4",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/fee_tables/bag_2/1.csv"
+    },
+    "rulearena/airline/fee_tables/bag_3/0.csv": {
+      "bytes": 697,
+      "sha256": "8960377620304ed3c10fa82872a81d5061764ea0105ef0b31a4f3dfccd849b80",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/fee_tables/bag_3/0.csv"
+    },
+    "rulearena/airline/fee_tables/bag_3/1.csv": {
+      "bytes": 697,
+      "sha256": "8960377620304ed3c10fa82872a81d5061764ea0105ef0b31a4f3dfccd849b80",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/fee_tables/bag_3/1.csv"
+    },
+    "rulearena/airline/fee_tables/bag_4/0.csv": {
+      "bytes": 731,
+      "sha256": "59c2a38fd575d3741d4c58146dd6852cafc4f64ff273ab300a19065e66b949e3",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/fee_tables/bag_4/0.csv"
+    },
+    "rulearena/airline/fee_tables/bag_4/1.csv": {
+      "bytes": 731,
+      "sha256": "59c2a38fd575d3741d4c58146dd6852cafc4f64ff273ab300a19065e66b949e3",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/fee_tables/bag_4/1.csv"
+    },
+    "rulearena/airline/gen_questions.py": {
+      "bytes": 6592,
+      "sha256": "81fbab5332d2a5078458ebbf339192afc81b1260bbae8107c70f9572248da949",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/gen_questions.py"
+    },
+    "rulearena/airline/micro_evaluation.py": {
+      "bytes": 23142,
+      "sha256": "1232e93890c40aafccc9ffe752d472067ab1f030b2f1c5d690eb59305579c815",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/micro_evaluation.py"
+    },
+    "rulearena/airline/reference_rules.txt": {
+      "bytes": 19624,
+      "sha256": "24d38221ec6d4eff4b8d81312e4e9e1542bc141891cab128d9d7b13c19311c71",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/reference_rules.txt"
+    },
+    "rulearena/airline/reference_rules_textual.txt": {
+      "bytes": 48120,
+      "sha256": "155b310742726d3e1d580f77aeabd5347005b331d89f0f4b0e711bcce436869b",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/reference_rules_textual.txt"
+    },
+    "rulearena/airline/structure.py": {
+      "bytes": 9102,
+      "sha256": "860056d4c5defea5bea1faff60f21e9087c2646867d102dd65084c3704285181",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/structure.py"
+    },
+    "rulearena/airline/synthesized_problems/comp_0.jsonl": {
+      "bytes": 82490,
+      "sha256": "8525ef3fa392180c993cec3cb9f56938a552b5198a5ec380195a5e505762bb35",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/synthesized_problems/comp_0.jsonl"
+    },
+    "rulearena/airline/synthesized_problems/comp_1.jsonl": {
+      "bytes": 115840,
+      "sha256": "ca205ee9da77f4f35d9330d1a92af94f861ce6ef2a583477cbb3c5e3d474c8c3",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/synthesized_problems/comp_1.jsonl"
+    },
+    "rulearena/airline/synthesized_problems/comp_2.jsonl": {
+      "bytes": 150179,
+      "sha256": "63b738c52bfe5a012ba2ae637fc796bf94cd3f368cf8924bb72563d4c569d83d",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/airline/synthesized_problems/comp_2.jsonl"
+    },
+    "rulearena/tax/auto_test.py": {
+      "bytes": 14208,
+      "sha256": "90a01c09422068f5689a2d658b5def2cfc58e18473dfc104c2b5b5d134fa27f3",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/tax/auto_test.py"
+    },
+    "rulearena/tax/gen_payer.py": {
+      "bytes": 14501,
+      "sha256": "8b0516212585b49b79acaf2903da70a6a7329661464ffaf516a783f391012272",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/tax/gen_payer.py"
+    },
+    "rulearena/tax/micro_evaluation.py": {
+      "bytes": 44332,
+      "sha256": "866e44f16a817c0c415e1c2640ebdf0d58e046f9d8f3d60fc7da201ff9a4d026",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/tax/micro_evaluation.py"
+    },
+    "rulearena/tax/one_shot_example.py": {
+      "bytes": 91160,
+      "sha256": "303e35a308bb2827817df0356da2c641477b7be8020dcd0ec3a158485d61573d",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/tax/one_shot_example.py"
+    },
+    "rulearena/tax/prompt.py": {
+      "bytes": 61015,
+      "sha256": "90ee4a72e4486312e0bc739b294320edfe6d011600328da18562ab23869d0a2e",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/tax/prompt.py"
+    },
+    "rulearena/tax/prompt_distractor.py": {
+      "bytes": 55434,
+      "sha256": "83b18ab79cfd461536b20d307be21d6fa1d8d5d2929a0819b4e253a01f2a5914",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/tax/prompt_distractor.py"
+    },
+    "rulearena/tax/structured_forms.py": {
+      "bytes": 12338,
+      "sha256": "4d5a01ae0998f5cb965f00b62f2a1aba98e979649ecc88f6c2977ddb6b04a8ad",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/tax/structured_forms.py"
+    },
+    "rulearena/tax/synthesized_problems/comp_0.json": {
+      "bytes": 420972,
+      "sha256": "2142495068970cfd47ca505f290867c43f137024325e31170362a1baa43f405c",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/tax/synthesized_problems/comp_0.json"
+    },
+    "rulearena/tax/synthesized_problems/comp_1.json": {
+      "bytes": 724688,
+      "sha256": "7f8d8b5175a4710764700322a0ceb89c2e9839aa7a2228b539f86fbec832c063",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/tax/synthesized_problems/comp_1.json"
+    },
+    "rulearena/tax/synthesized_problems/comp_2.json": {
+      "bytes": 1248838,
+      "sha256": "4041bde8f1db40c138ce47cf618b9144447b07e5c55e450e5f7a30dc4acda26f",
+      "url": "https://raw.githubusercontent.com/SkyRiver-2000/RuleArena/59f60f6b4eb93a9b6d187ec781349d4f15618903/tax/synthesized_problems/comp_2.json"
+    }
+  },
+  "revisions": {
+    "legalbench": "b46bf4ffae90524b2b72aaa30e7745fe9db64481",
+    "legalbench_data": "daec8237410aa23e3faf4bc41ad8b3a7e1696826",
+    "rulearena": "59f60f6b4eb93a9b6d187ec781349d4f15618903"
+  },
+  "sources": {
+    "legalbench": {
+      "commit": "b46bf4ffae90524b2b72aaa30e7745fe9db64481",
+      "dataset": "https://huggingface.co/datasets/nguha/legalbench",
+      "dataset_revision": "daec8237410aa23e3faf4bc41ad8b3a7e1696826",
+      "license": "CC-BY-4.0 (collection); per-task licenses below",
+      "repo": "https://github.com/HazyResearch/legalbench",
+      "tasks": {
+        "insurance_policy_interpretation": "CC BY 4.0",
+        "opp115_policy_change": "CC Attribution-NonCommercial (version unspecified upstream)",
+        "privacy_policy_entailment": "CC BY-NC 3.0",
+        "sara_entailment": "MIT"
+      }
+    },
+    "rulearena": {
+      "commit": "59f60f6b4eb93a9b6d187ec781349d4f15618903",
+      "license": "MIT",
+      "paper": "arXiv:2412.08972",
+      "repo": "https://github.com/SkyRiver-2000/RuleArena",
+      "used": "airline and tax rules, synthesized problems comp_0..2"
+    }
+  },
+  "version": 1
+}

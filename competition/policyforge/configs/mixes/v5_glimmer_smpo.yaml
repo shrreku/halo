@@ -1,0 +1,129 @@
+# Wave 2 v5 Unified SMPO Mix Spec — ft-meta (GLIMMER-R5, Muse-Glimmer-30B)
+#
+# Surgical targets (from control/SCOREBOARD.md + docs/LESSONS_LEARNED.md):
+#   1. Preserve 100% of winning GLIMMER-R4 gains (523 hygiene-clean policy core + 60 CoT + 120 Pack D MC).
+#   2. Close PolicyCompiler 0% ALLOW recall / unstated prerequisites via ops-handbooks-v2
+#      (108 US-PD handbooks, 50.1% ALLOW, 100% explicit optional & distractor fields).
+#   3. Close hard generalization (distractors, precedence, units/bands) via balanced DATA-V4
+#      (stratified to keep binary ALLOW/DENY polarity cleanly within 45-55% ALLOW and pass smpo_gates).
+#   4. Close DeonticBench 0.000 strict-JSON parse via 100 CC0 strict-JSON format anchors.
+#   5. Zero surface artifacts: 0 six-backticks, 0 while loops, 0 list.insert, 0 fence asymmetry,
+#      0 truncation markers, 0 closed-model/OpenAI/Nebius/SubQ/NYPL markers in training text,
+#      and 0 hits across all 20 canonical evaluation firewall suites.
+#
+# Scale & Step Budget (vs GLIMMER-R4: 704 rows, batch 16, 2 epochs = 88 steps):
+#   3,840 unique pairs, effective batch 48 (1 x grad_accum 48), 2 epochs = 160 optimizer steps
+#   (crisp non-overtrained regime inside 120-180 steps).
+schema_version: policyforge-v5-unified-mix-v1
+name: glimmer_r5_smpo
+track: glimmer
+seed: 303
+target_total_rows: 3840
+output_filename: train.jsonl
+strip_metadata_for_halo: true
+
+step_budget:
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 48
+  num_train_epochs: 2
+  expected_steps: 160
+
+token_limits:
+  model_repo: meta-models/Muse-Glimmer-30B
+  model_revision: 1297fd7dfeac4598948a5d15886968435c81c2b7
+  chat_template: recipes/muse-glimmer-chat-template-pinned.jinja
+  chat_template_sha256: d3b1ddb2ded615b720b6d853099747af76e6a141a5f5797856b905bb0e51bc56
+  max_prompt_length: 1280
+  max_chosen_tokens: 2048
+  max_rejected_tokens: 2048
+  max_length: 3328
+
+gates:
+  require_20_suite_firewall: true
+  require_zero_hygiene_violations: true
+  require_zero_fence_asymmetry: true
+  require_zero_long_backticks_both_sides: true
+  require_zero_while_or_insert_both_sides: true
+  require_zero_truncation_markers: true
+  require_zero_provider_markers_in_text: true
+  smpo_pair_gate:
+    min_char_sim: 0.70
+    max_changed_lines: 20.0
+    max_six_backtick_chosen: 0
+  binary_polarity_target:
+    min_allow_rate: 0.45
+    max_allow_rate: 0.55
+
+sources:
+  - name: glimmer_r4_policy_core
+    kind: glimmer_r4_code
+    path: runs/20261211-glimmer-r4/data
+    role: code
+    cap: 523
+    allow_rejected_import_contrast: true
+
+  - name: glimmer_r4_cot_anchors
+    kind: glimmer_r4_cot
+    path: runs/20261211-glimmer-r4/data
+    role: general
+    cap: 60
+
+  - name: glimmer_r4_pack_d_mc
+    kind: glimmer_r4_mc
+    path: runs/20261211-glimmer-r4/data
+    role: mc_anchor
+    cap: 120
+
+  - name: cc0_strict_json_anchors
+    kind: json_anchors
+    role: json_anchor
+    count: 100
+    seed: 303
+
+  - name: ops_handbooks_v2_disagreement
+    kind: ops_v2_pairs
+    path: runs/20261211-ops-handbooks-v2-openrouter/07_final_bundle
+    role: code
+    cap: 34
+
+  - name: ops_handbooks_v2_surgical_mutants
+    kind: ops_v2_trace_mutants
+    path: runs/20261211-ops-handbooks-v2-openrouter/07_final_bundle
+    role: code
+    cap: 786
+    max_per_policy: 4
+    prefer_allow_and_optional_failures: true
+
+  - name: data_v4_distractor_balanced
+    kind: data_v4_stratified
+    path: runs/20261211-data-v4
+    role: code
+    v4_class: distractor
+    cap: 920
+    include_ministral8b_weak_cap: 0
+    prefer_surgical_mutants: true
+    target_allow_rate: 0.50
+    min_policy_allow_rate: 0.25
+    max_policy_allow_rate: 0.85
+    prioritize_core_difficulty: true
+
+  - name: data_v4_units_bands
+    kind: data_v4_stratified
+    path: runs/20261211-data-v4
+    role: code
+    v4_class: units_bands
+    cap: 717
+    include_ministral8b_weak_cap: 0
+    prefer_surgical_mutants: true
+    prioritize_core_difficulty: true
+
+  - name: data_v4_precedence
+    kind: data_v4_stratified
+    path: runs/20261211-data-v4
+    role: code
+    v4_class: precedence
+    cap: 580
+    include_ministral8b_weak_cap: 0
+    prefer_surgical_mutants: true
+    avoid_deny_only_skew: true
+    prioritize_core_difficulty: true

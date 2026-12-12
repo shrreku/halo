@@ -1,0 +1,141 @@
+source = "https://www.uscourts.gov/court-programs/fees/district-court-miscellaneous-fee-schedule"
+
+[[policies]]
+edit_kind = "override"
+structures = ["ordered_rules", "composed_fees", "scoped_exceptions", "precedence_override", "defaults"]
+note = "A waiver now bypasses two filing components for civil cases, subject to the order of the civil tracks and leaving service payable."
+fields = [
+ {name="filing", type="enum", values=["civil","review","motion"], description="Filing type."},
+ {name="waiver", type="bool", description="Court approved the applicant's prepayment waiver."},
+ {name="sealed", type="bool", description="The case is filed under seal."},
+ {name="counterclaim", type="bool", description="Civil filing is a counterclaim in an open action."},
+ {name="filed_online", type="bool", description="Submitted through the court portal."},
+ {name="copies", type="int", description="Number of copies to be served, nonnegative."},
+]
+policy = '''
+Clerk's fee order / Application receipt
+
+Use the first matching line for the filing charge.
+(a) Civil filing under seal: $125 docket plus $21 administration.
+(b) Other civil counterclaim: $60 docket plus $12 administration.
+(c) Other civil filing: $160 docket plus $24 administration.
+(d) Petition for review: $85 docket and no administration.
+(e) Other filings have no docket or administration.
+
+A prepayment waiver always removes the docket. @edit@ Once waiver treatment has been applied, an online submission receives a $4 credit against any remaining administration, stopping at zero.
+
+Service is separate from the waiver: the first two copies are free on a sealed filing, otherwise only the first is free. Additional copies cost $5 each, with the last copy charged at $7 instead of $5 if there are at least three billable copies. Collect the remaining docket and administration plus service, all reported in cents.
+'''
+old_clause = "It leaves administration payable."
+new_clause = "It also removes administration under (b) and (c) only. A sealed civil counterclaim remains under (a)."
+strata = ["priority","scope","ordinary","coverage","exception","scope","boundary","boundary"]
+witnesses = [
+ ["civil",true,false,true,true,0,800,0],
+ ["civil",true,false,true,false,4,2900,1700],
+ ["civil",true,false,false,true,2,2500,500],
+ ["civil",true,false,false,false,5,4600,2200],
+ ["civil",true,false,false,true,3,3000,1000],
+ ["civil",true,false,true,true,6,3500,2700],
+ ["civil",true,false,true,false,1,1200,0],
+ ["civil",true,false,false,false,4,4100,1700],
+ ["civil",true,true,true,true,0,1700,1700],
+ ["civil",true,true,true,false,4,3100,3100],
+ ["civil",false,false,false,true,2,18500,18500],
+ ["review",true,false,false,false,5,2200,2200],
+ ["motion",true,false,false,true,3,1000,1000],
+ ["civil",true,true,true,true,6,3900,3900],
+ ["civil",false,false,true,false,1,7200,7200],
+ ["civil",true,true,false,false,4,3100,3100],
+]
+old_code = "False"
+new_code = 'filing == "civil" and not sealed'
+program = '''
+def decide(case):
+    filing = case["filing"]
+    sealed = case["sealed"]
+    docket = 0
+    admin = 0
+    if filing == "civil":
+        if sealed:
+            docket, admin = 12500, 2100
+        elif case["counterclaim"]:
+            docket, admin = 6000, 1200
+        else:
+            docket, admin = 16000, 2400
+    elif filing == "review":
+        docket = 8500
+    if case["waiver"]:
+        docket = 0
+        if @edit@:
+            admin = 0
+    if case["filed_online"]:
+        admin = max(0, admin - 400)
+    billable = max(0, case["copies"] - (2 if sealed else 1))
+    service = 500 * billable + (200 if billable >= 3 else 0)
+    return docket + admin + service
+'''
+
+[[policies]]
+edit_kind = "override"
+structures = ["ordered_rules", "scoped_exceptions", "precedence_override", "date_windows", "defaults"]
+note = "The seal desk now intercepts emergency filings before the emergency fast track, but sealed cases can still reach the fast track with clearance."
+outputs = ["return","seal_review","immediate","late_review","regular"]
+fields = [
+ {name="filing_minute", type="int", description="Signed filing time in minutes on the courthouse clock."},
+ {name="cutoff_minute", type="int", description="Regular filing cutoff on the same clock."},
+ {name="emergency", type="bool", description="Emergency motion marked urgent by the duty judge."},
+ {name="seal", type="bool", description="Application to maintain the filing under seal."},
+ {name="clearance", type="bool", description="Clerk has verified sealed-filing clearance."},
+ {name="signed", type="bool", description="Required signature is present."},
+]
+policy = '''
+Duty clerk / Order of intake queues
+
+An unsigned motion is returned before the clerk assigns a queue. For signed motions use the following instructions in the order listed, stopping after the first applicable instruction.
+
+@edit@
+
+After those two instructions, send a filing more than one half-hour after the regular cutoff to late review. Everything else goes to regular intake.
+'''
+old_clause = "1. Send every emergency to the immediate queue.\n2. Send a sealed filing without clearance to seal review."
+new_clause = "1. Send a sealed filing without clearance to seal review, including emergencies.\n2. Send remaining emergencies to the immediate queue."
+strata = ["priority","ordinary","boundary","scope","coverage","exception","ordinary","boundary"]
+witnesses = [
+ [500,500,true,true,false,true,"immediate","seal_review"],
+ [531,500,true,true,false,true,"immediate","seal_review"],
+ [530,500,true,true,false,true,"immediate","seal_review"],
+ [-100,0,true,true,false,true,"immediate","seal_review"],
+ [1490,1439,true,true,false,true,"immediate","seal_review"],
+ [0,50,true,true,false,true,"immediate","seal_review"],
+ [1500,1499,true,true,false,true,"immediate","seal_review"],
+ [699,700,true,true,false,true,"immediate","seal_review"],
+ [500,500,true,true,true,true,"immediate","immediate"],
+ [531,500,false,true,false,true,"seal_review","seal_review"],
+ [530,500,true,false,false,true,"immediate","immediate"],
+ [-100,0,true,true,false,false,"return","return"],
+ [1490,1439,false,true,true,true,"late_review","late_review"],
+ [0,50,false,false,false,true,"regular","regular"],
+ [1500,1499,false,true,false,true,"seal_review","seal_review"],
+ [730,700,false,true,true,true,"regular","regular"],
+]
+old_code = '''
+    if emergency:
+        return "immediate"
+    if needs_seal:
+        return "seal_review"'''
+new_code = '''
+    if needs_seal:
+        return "seal_review"
+    if emergency:
+        return "immediate"'''
+program = '''
+def decide(case):
+    if not case["signed"]:
+        return "return"
+    emergency = case["emergency"]
+    needs_seal = case["seal"] and not case["clearance"]
+@edit@
+    if case["filing_minute"] - case["cutoff_minute"] > 30:
+        return "late_review"
+    return "regular"
+'''

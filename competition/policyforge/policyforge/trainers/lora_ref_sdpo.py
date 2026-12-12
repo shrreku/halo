@@ -148,6 +148,7 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
             self.anchor_temperature = float(anchor_temperature)
             self.anchor_every_n_steps = max(1, int(anchor_every_n_steps))
             self._anchor_step_counter = 0
+            self._anchor_jsd_buffer: list[float] = []
 
             requested_ref_coef = float(kwargs.get("reference_kl_coef", 0.0))
             requested_ref_loss = str(kwargs.get("reference_kl_loss", "unnormalized_kl"))
@@ -276,7 +277,11 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
                 model=model,
                 reuse=reuse,
             )
-            terms = self._redirect_hidden_state_forward(
+            redirect_fn = (
+                getattr(self, "_redirect_hidden_state_forward", None)
+                or self._chunked_forward_redirection
+            )
+            terms = redirect_fn(
                 model,
                 self.accelerator.unwrap_model(model),
                 student_terms,
@@ -342,7 +347,11 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
             self._vision_record, self._vision_replay = False, False
             with torch.no_grad(), peft_model.disable_adapter():
                 ref_hidden = self._backbone_last_hidden_state(backbone, **model_inputs)
-                ref_head = modules.student.head.projector(self._reference_vocab_width)
+                ref_head = (
+                    modules.student.head.projector(self._reference_vocab_width)
+                    if self._reference_vocab_width is not None
+                    else modules.student.head.projector()
+                )
                 ref_rows = ref_head.head_inputs_at(ref_hidden, positions)
             targets.append(
                 ProjectedTarget(
@@ -383,10 +392,18 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
                 jsd_beta=self.anchor_jsd_beta,
                 temperature=self.anchor_temperature,
             )
+            self._anchor_jsd_buffer.append(float(anchor_loss.detach().item()))
             if return_outputs:
                 loss, outputs = result
                 return loss + self.anchor_kl_coef * anchor_loss, outputs
             return result + self.anchor_kl_coef * anchor_loss
+
+        def log(self, logs: dict[str, float], start_time: float | None = None) -> None:
+            mode = "train" if getattr(getattr(self, "model", None), "training", True) else "eval"
+            if mode == "train" and self._anchor_jsd_buffer:
+                logs = {**logs, "anchor_jsd": sum(self._anchor_jsd_buffer) / len(self._anchor_jsd_buffer)}
+                self._anchor_jsd_buffer.clear()
+            super().log(logs, start_time)
 
     _LoRARefSelfDistillationTrainer.__name__ = "LoRARefSelfDistillationTrainer"
     _LoRARefSelfDistillationTrainer.__qualname__ = "LoRARefSelfDistillationTrainer"

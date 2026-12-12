@@ -7,6 +7,7 @@ Halo 1.3.0's ``scripts/training/grpo/offline.py`` conventions identically.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import sys
 from dataclasses import dataclass, field
@@ -28,13 +29,16 @@ from halo.config_validation import reject_unsupported_args, require_finite, requ
 from halo.configs.grpo_offline import OfflineGRPOConfig, OfflineGRPOScriptArguments  # noqa: E402
 from halo.configs.parallelism_arguments import ParallelismArguments  # noqa: E402
 from halo.configs.script_arguments import ModelArguments  # noqa: E402
-from halo.data.chat_render import render_chat_template, warn_if_reply_misses_generation_prompt  # noqa: E402
+import halo.data.chat_render as _halo_chat_render  # noqa: E402
+import halo.data.vlm_detection as _halo_vlm_detection  # noqa: E402
+import halo.trainers.grpo.offline.offline_rules as _halo_offline_rules  # noqa: E402
+from halo.data.chat_render import render_chat_template  # noqa: E402
 from halo.data.conversation import chat_template_kwargs, reject_image_content, template_column_kwargs  # noqa: E402
 from halo.data.pipeline.coordinated_map import coordinated_map, resolve_map_num_proc  # noqa: E402
 from halo.data.pipeline.prompt_completion import render_prompt_completions  # noqa: E402
 from halo.data.pipeline.text_rows import prepare_generative_row  # noqa: E402
-from halo.data.render_columns import alias_images_column, render_column_checks_across_ranks  # noqa: E402
-from halo.data.vlm_detection import reject_image_columns, reject_preprocessed_pixel_columns  # noqa: E402
+from halo.data.render_columns import render_column_checks_across_ranks  # noqa: E402
+from halo.data.vlm_detection import reject_image_columns  # noqa: E402
 from halo.entrypoints.data_setup import (  # noqa: E402
     apply_vision_options,
     load_script_datasets,
@@ -68,10 +72,19 @@ from halo.models.attention.gpt_oss_sinks import SinksPolicy  # noqa: E402
 from halo.runtime.collectives import barrier  # noqa: E402
 from halo.trainers.grpo.offline.offline_rules import (  # noqa: E402
     forwards_rows_alone,
-    reject_image_batches_cut_per_row,
-    reject_offline_vlm_parallelism,
     reject_unsupported_reference_input,
 )
+from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer  # noqa: E402
+
+# Optional post-1.3.0 Halo helpers (absent in stock public.ecr.aws/whitecircle/halo:hopper-1.3.0).
+warn_if_reply_misses_generation_prompt = getattr(_halo_chat_render, "warn_if_reply_misses_generation_prompt", None)
+reject_preprocessed_pixel_columns = getattr(_halo_vlm_detection, "reject_preprocessed_pixel_columns", None)
+reject_image_batches_cut_per_row = getattr(_halo_offline_rules, "reject_image_batches_cut_per_row", None)
+reject_offline_vlm_parallelism = getattr(_halo_offline_rules, "reject_offline_vlm_parallelism", None)
+try:
+    from halo.data.render_columns import alias_images_column  # noqa: E402
+except ImportError:  # pragma: no cover - stock Halo 1.3.0 compatibility
+    alias_images_column = None
 
 from policyforge.trainers.trace_cispo import TraceCISPOTrainer  # noqa: E402
 
@@ -195,7 +208,8 @@ def _reject_image_batches_cut_per_row(
         sinks_policy=SinksPolicy.from_flags(reset_sinks=args.reset_sinks, train_sinks=args.train_sinks),
         sinks_drawn=dist_args.init_from_scratch,
     )
-    reject_image_batches_cut_per_row(offline_grpo_config, checkpoint_config, planned_attn)
+    if reject_image_batches_cut_per_row is not None:
+        reject_image_batches_cut_per_row(offline_grpo_config, checkpoint_config, planned_attn)
 
 
 def main():
@@ -213,19 +227,31 @@ def main():
     )
     parallelism_config = context.parallelism_config
 
+    supports_vlm_offline = (
+        "is_vlm" in inspect.signature(OfflineGRPOTrainer.__init__).parameters
+        and hasattr(args, "images_field")
+        and hasattr(args, "text_only_model")
+    )
+    conversation_field = getattr(args, "conversation_field", "prompt")
     ds, dataset_presharded = load_script_datasets(
         args,
         parallelism_config,
-        conversation_field=args.conversation_field,
+        conversation_field=conversation_field,
     )
-    ds = alias_images_column(ds, args.images_field, str(args.dataset))
-    is_vlm = resolve_preference_vlm_run(
-        args, model_config, ds, text_only_model=args.text_only_model, method="Trace-CISPO"
-    )
+    if supports_vlm_offline:
+        if alias_images_column is not None:
+            ds = alias_images_column(ds, args.images_field, str(args.dataset))
+        is_vlm = resolve_preference_vlm_run(
+            args, model_config, ds, text_only_model=args.text_only_model, method="Trace-CISPO"
+        )
+    else:
+        is_vlm = False
     if is_vlm:
         with render_column_checks_across_ranks(str(args.dataset), sharded=dataset_presharded):
-            reject_preprocessed_pixel_columns(ds, "Trace-CISPO")
-        reject_offline_vlm_parallelism(parallelism_config)
+            if reject_preprocessed_pixel_columns is not None:
+                reject_preprocessed_pixel_columns(ds, "Trace-CISPO")
+        if reject_offline_vlm_parallelism is not None:
+            reject_offline_vlm_parallelism(parallelism_config)
         reject_unsupported_args(
             "Trace-CISPO on image data",
             generate_eval_examples=args.generate_eval_examples,
@@ -278,7 +304,8 @@ def main():
     processing_class = install_resolved_tokenizer(policy.processing_class, tokenizer) if is_vlm else tokenizer
 
     peft_config = configure_adapter_training(args, model, model_config, "CAUSAL_LM")
-    apply_vision_options(args, model, model_config, processing_class, is_vlm=is_vlm)
+    if supports_vlm_offline:
+        apply_vision_options(args, model, model_config, processing_class, is_vlm=is_vlm)
 
     ref_model = _load_kl_reference(
         args,
@@ -294,7 +321,8 @@ def main():
 
     log_model_info(model, tokenizer)
     map_kwargs = {"num_proc": resolve_map_num_proc(offline_grpo_config.dataset_num_proc)}
-    warn_if_reply_misses_generation_prompt(processing_class)
+    if warn_if_reply_misses_generation_prompt is not None:
+        warn_if_reply_misses_generation_prompt(processing_class)
 
     ds_processed = (
         ds
@@ -334,18 +362,25 @@ def main():
         offline_grpo_config,
     )
 
+    cb_kwargs: dict[str, object] = {
+        "generate_callback": GenerateExamplesCallback.from_config(args, offline_grpo_config, generate_dataset, tokenizer),
+    }
+    if "multimodal_rows" in inspect.signature(configure_balancing_and_build_callbacks).parameters:
+        cb_kwargs["multimodal_rows"] = is_vlm
     callbacks = configure_balancing_and_build_callbacks(
         args,
         offline_grpo_config,
         model,
         context,
-        generate_callback=GenerateExamplesCallback.from_config(args, offline_grpo_config, generate_dataset, tokenizer),
-        multimodal_rows=is_vlm,
+        **cb_kwargs,
     )
 
     barrier()
 
     export_processor = None if is_vlm else load_export_processor(model_config, args, tokenizer)
+    trainer_extra_kwargs: dict[str, object] = {}
+    if supports_vlm_offline:
+        trainer_extra_kwargs["is_vlm"] = is_vlm
     trainer = TraceCISPOTrainer(
         model=model,
         args=offline_grpo_config,
@@ -357,7 +392,7 @@ def main():
         callbacks=callbacks,
         resume_checkpoint=context.resume_checkpoint,
         **distributed_trainer_kwargs(args, parallelism_config, dataset_presharded=dataset_presharded),
-        is_vlm=is_vlm,
+        **trainer_extra_kwargs,
         trace_objective=args.trace_objective,
         gspo_clip_mode=args.gspo_clip_mode,
         eps_low=args.eps_low,

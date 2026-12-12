@@ -12,6 +12,7 @@ Provides:
 
 from __future__ import annotations
 
+import inspect
 import logging
 import math
 from collections import defaultdict
@@ -398,6 +399,16 @@ def build_trace_cispo_trainer_cls(base_cls: type) -> type:
             self.anchor_temperature = float(anchor_temperature)
             self.anchor_every_n_steps = max(1, int(anchor_every_n_steps))
             self._anchor_step_counter = 0
+            self._anchor_jsd_buffer: list[float] = []
+
+            logps_params = [
+                p
+                for p in inspect.signature(self._get_per_token_logps).parameters.values()
+                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            self._logps_accepts_vision = (
+                any(p.name == "vision_inputs" for p in logps_params) or len(logps_params) >= 5
+            )
 
             model_arg = kwargs.get("model") if "model" in kwargs else (args[0] if args else None)
             cfg_arg = kwargs.get("args") if "args" in kwargs else (args[1] if len(args) > 1 else None)
@@ -442,16 +453,28 @@ def build_trace_cispo_trainer_cls(base_cls: type) -> type:
                     max_length=getattr(getattr(self, "args", None), "max_length", None),
                 )
 
+        def _call_get_per_token_logps(
+            self, model: Any, input_ids: Any, attention_mask: Any, logits_to_keep: int, vision_inputs: Any
+        ) -> Any:
+            if self._logps_accepts_vision:
+                return self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep, vision_inputs)
+            return self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep)
+
         def _compute_loss_inner(self, model: Any, inputs: dict[str, Any], normalizer: Any = None) -> Any:
             import torch
 
             if getattr(getattr(self, "parallelism_config", None), "is_cp_mode", False):
                 return super()._compute_loss_inner(model, inputs, normalizer)
 
-            input_ids, attention_mask, logits_to_keep, vision_inputs = self._joined_rows(inputs)
+            joined = self._joined_rows(inputs)
+            if len(joined) == 4:
+                input_ids, attention_mask, logits_to_keep, vision_inputs = joined
+            else:
+                input_ids, attention_mask, logits_to_keep = joined
+                vision_inputs = None
             completion_mask = inputs["completion_attention_mask"]
             advantages = inputs["advantage"]
-            logps = self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep, vision_inputs)
+            logps = self._call_get_per_token_logps(model, input_ids, attention_mask, logits_to_keep, vision_inputs)
 
             ref_logps = inputs.get(REF_PER_TOKEN_LOGPS_COLUMN)
             need_ref = self.beta != 0.0 or (OLD_PER_TOKEN_LOGPS_COLUMN not in inputs and ref_logps is None)
@@ -462,7 +485,7 @@ def build_trace_cispo_trainer_cls(base_cls: type) -> type:
                 elif hasattr(self, "_reference_policy"):
                     try:
                         with torch.no_grad(), self._reference_policy() as reference:
-                            ref_logps = self._get_per_token_logps(
+                            ref_logps = self._call_get_per_token_logps(
                                 reference, input_ids, attention_mask, logits_to_keep, vision_inputs
                             )
                     except Exception:  # noqa: BLE001 - fall back to detached on-policy logps if no ref exists
@@ -536,9 +559,17 @@ def build_trace_cispo_trainer_cls(base_cls: type) -> type:
                         jsd_beta=self.anchor_jsd_beta,
                         temperature=self.anchor_temperature,
                     )
+                    self._anchor_jsd_buffer.append(float(anchor_loss.detach().item()))
                     loss = loss + self.anchor_kl_coef * anchor_loss
 
             return loss
+
+        def log(self, logs: dict[str, float], start_time: float | None = None) -> None:
+            mode = "train" if getattr(getattr(self, "model", None), "training", True) else "eval"
+            if mode == "train" and self._anchor_jsd_buffer:
+                logs = {**logs, "anchor_jsd": sum(self._anchor_jsd_buffer) / len(self._anchor_jsd_buffer)}
+                self._anchor_jsd_buffer.clear()
+            super().log(logs, start_time)
 
     _TraceCISPOTrainer.__name__ = "TraceCISPOTrainer"
     _TraceCISPOTrainer.__qualname__ = "TraceCISPOTrainer"

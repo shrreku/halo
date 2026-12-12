@@ -31,7 +31,11 @@ from halo.config_validation import reject_non_default_args, require_finite, requ
 from halo.configs.distillation import SelfDistillScriptArguments  # noqa: E402
 from halo.configs.parallelism_arguments import ParallelismArguments  # noqa: E402
 from halo.configs.script_arguments import ModelArguments  # noqa: E402
-from halo.data.chat_render import warn_if_reply_misses_generation_prompt  # noqa: E402
+import halo.data.chat_render as _halo_chat_render  # noqa: E402
+import halo.entrypoints.model_setup as _halo_model_setup  # noqa: E402
+
+warn_if_reply_misses_generation_prompt = getattr(_halo_chat_render, "warn_if_reply_misses_generation_prompt", None)
+reject_fa4_varlen_request = getattr(_halo_model_setup, "reject_fa4_varlen_request", None)
 from halo.data.collators.self_distill import (  # noqa: E402
     SelfDistillTextCollator,
     SelfDistillVLMDataCollator,
@@ -56,14 +60,12 @@ from halo.entrypoints.data_setup import (  # noqa: E402
     resolve_vlm_run,
 )
 from halo.entrypoints.model_setup import (  # noqa: E402
-    RowAttentionPlan,
     apply_max_length,
     apply_text_path_padding_side,
     install_resolved_tokenizer,
     load_policy_model,
     log_model_info,
     plan_row_attention,
-    reject_fa4_varlen_request,
 )
 from halo.entrypoints.script import (  # noqa: E402
     configure_balancing_and_build_callbacks,
@@ -207,7 +209,8 @@ def _audit_rows(collator, train_dataset, eval_dataset, num_proc) -> None:
 def _build_text_dataset_and_collator(
     ds, args, tokenizer, max_length, model_config, generation_config, num_proc, hint_template
 ):
-    warn_if_reply_misses_generation_prompt(tokenizer)
+    if warn_if_reply_misses_generation_prompt is not None:
+        warn_if_reply_misses_generation_prompt(tokenizer)
     train_dataset = ds["train"]
     eval_dataset = ds.get("test")
     collator = SelfDistillTextCollator(
@@ -319,9 +322,9 @@ def _fetch_reference_config(ref_path: str, model_config) -> PretrainedConfig:
     return hub_metadata_main_first("reference_config", fetch)
 
 
-def _reject_fa4_reference_request(args, model_config, sft_config, plan: RowAttentionPlan) -> None:
+def _reject_fa4_reference_request(args, model_config, sft_config, plan) -> None:
     ref_path = _find_separate_reference(args, model_config)
-    if ref_path is None:
+    if ref_path is None or reject_fa4_varlen_request is None or not hasattr(plan, "varlen_rows"):
         return
     reject_fa4_varlen_request(
         model_config,

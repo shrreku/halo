@@ -7,6 +7,7 @@ Halo 1.3.0's ``scripts/training/preference/smpo.py`` conventions identically.
 
 from __future__ import annotations
 
+import inspect
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -146,14 +147,18 @@ def main():
 
     log_model_info(model, tokenizer)
 
+    prep_kwargs: dict[str, object] = {
+        "is_vlm_data": is_vlm,
+        "generation_max_prompt_length": smpo_config.max_prompt_length,
+    }
+    if "processing_class" in inspect.signature(prepare_script_preference_data).parameters:
+        prep_kwargs["processing_class"] = processing_class
     train_dataset, eval_dataset, generate_callback = prepare_script_preference_data(
         args,
         smpo_config,
         ds,
         tokenizer,
-        processing_class=processing_class,
-        is_vlm_data=is_vlm,
-        generation_max_prompt_length=smpo_config.max_prompt_length,
+        **prep_kwargs,
     )
     anchor_dataset = _load_optional_anchor_dataset(args.anchor_dataset) if args.anchor_kl_coef > 0.0 else None
 

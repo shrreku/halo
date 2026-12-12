@@ -1,0 +1,19 @@
+{
+  "track": "ft-gemma",
+  "base": {
+    "repo": "google/gemma-4-26B-A4B-it",
+    "revision": "4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
+  },
+  "adapter": {
+    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public Gemma-4-26B-A4B M3-D-Clean adapter Hub repo",
+    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char adapter revision",
+    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] adapter_model.safetensors SHA-256"
+  },
+  "training": {
+    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld M3-D-Clean Hub dataset ID",
+    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
+    "file": "m3d_clean_gemma4.jsonl",
+    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] exact training JSONL SHA-256"
+  },
+  "template_sha256": "f62373c358770a4917242d82589701d570b639fc2f97721e9cae437392ab11aa"
+}

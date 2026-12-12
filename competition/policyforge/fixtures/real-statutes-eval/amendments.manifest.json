@@ -1,0 +1,740 @@
+{
+  "split": "heldout",
+  "benchmark": "real-statutes-eval",
+  "authorship": "Hand-written prose, case tables and reference programs restating real US CFR Title 14, US CFR Title 7 and Catala-encoded statutory amendments.",
+  "licenses": [
+    "Apache-2.0",
+    "US-PD"
+  ],
+  "generated_with": [
+    "scripts/build_real_statutes_eval.py",
+    "adjudicator:openai:gpt-4.1-mini-2025-04-14"
+  ],
+  "generator_version": "real-statutes-v1",
+  "amendment_count": 17,
+  "sources": {
+    "ecfr_title_14": 6,
+    "ecfr_title_7": 6,
+    "catala": 5
+  },
+  "edit_kinds": {
+    "boundary": 1,
+    "exception": 2,
+    "relax": 6,
+    "rewrite": 4,
+    "tighten": 4
+  },
+  "families": [
+    "airline_24_hour_hold_editorial",
+    "airline_bag_fee_refund",
+    "airline_denied_boarding",
+    "airline_denied_boarding_editorial",
+    "airline_schedule_change_refund",
+    "airline_tarmac_delay",
+    "family_allowance_fr",
+    "family_allowance_fr_editorial",
+    "home_sale_gain_exclusion",
+    "home_sale_surviving_spouse",
+    "housing_aid_fr",
+    "snap_abawd_time_limit",
+    "snap_abawd_time_limit_2025",
+    "snap_income_test",
+    "snap_income_test_editorial",
+    "snap_net_income",
+    "snap_shelter_deduction"
+  ],
+  "sha256": "4cda2d970bbcec99ac9cad0b193b25854cb73cb72437da79f9ae095d0db4d13f",
+  "structures": {
+    "age_bands": 2,
+    "caps": 6,
+    "composed_amounts": 1,
+    "conjunctive_conditions": 1,
+    "disjunctive_triggers": 1,
+    "editorial_noop": 4,
+    "eligibility_gates": 1,
+    "floors": 1,
+    "means_test_tiers": 2,
+    "multi_step_composition": 2,
+    "ordered_rules": 2,
+    "per_child_increments": 1,
+    "per_dependent_increments": 1,
+    "per_member_increment": 2,
+    "precedence": 4,
+    "progressive_brackets": 4,
+    "proration": 1,
+    "rolling_windows": 5,
+    "rounding": 6,
+    "scope_extension": 1,
+    "scoped_exceptions": 11,
+    "scoped_thresholds": 1,
+    "status_tables": 1,
+    "table_schedule": 3,
+    "thresholds": 1,
+    "tiered_thresholds": 1,
+    "time_windows": 2,
+    "zone_tables": 1
+  },
+  "pair_count": 119,
+  "stability_case_count": 40,
+  "verified_decisions": 556,
+  "mutants": {
+    "total": 675,
+    "equivalent": 13,
+    "killed": 662,
+    "pool_size": 4000
+  },
+  "leakage": {
+    "eval_anchor_receipt": {
+      "dev": {
+        "texts": 1882,
+        "sha256": "74548b01c2366bdbe73082525f4419a04356141827fe26c1af54f78aa78e7e70"
+      },
+      "dev-hard": {
+        "texts": 1920,
+        "sha256": "1bb4b14b2cc757026e899526a03da73cf9cc5c961460b6acf9471b3c40d6fb52"
+      },
+      "screen": {
+        "texts": 48,
+        "sha256": "93ac59d60924431f7d5d2c3b6d0cf70e2b1e8299c054af5fba5cb88ac0315279"
+      },
+      "screen-v2": {
+        "texts": 96,
+        "sha256": "eb257fa838fd968818fb3d59466934ac95f19f959d1662f7cf9ddc5932ef8b34"
+      },
+      "heldout": {
+        "texts": 1440,
+        "sha256": "e0e4e400b393c92815ffe425e7d58bf0550090ef3099426a223e881dd1178d08"
+      },
+      "policycompiler": {
+        "texts": 80,
+        "sha256": "61cd4036bfda76869f1a8df9fbf4632b4d475384fa851820fdeb7b1ec619099a"
+      }
+    },
+    "eval_overlap_splits": [],
+    "eval_family_collisions": [],
+    "train_corpora": [
+      {
+        "path": "data/e1/train.jsonl",
+        "present": true,
+        "texts": 24794,
+        "sha256": "6b3fa4bdfcef983dd69267e02896bfd21fc6370713eb8918622d8ff0cba63362"
+      },
+      {
+        "path": "data/e1-c2v5/train.jsonl",
+        "present": true,
+        "texts": 24794,
+        "sha256": "a70c877aac611f616f2d74303c913b21510f8767737d548b7f8ed8ab6eb566b4"
+      },
+      {
+        "path": "runs/20261208-pf-realworld-2k/sources.jsonl",
+        "present": true,
+        "texts": 64,
+        "sha256": "4d38f0242bd6e1ab24383df4810af476c5f9b531632ea4f624ce3fe862b26833"
+      },
+      {
+        "path": "runs/20261208-pf-realworld-2k/status.jsonl",
+        "present": true,
+        "texts": 3936,
+        "sha256": "e1371c3a9b94525a3a691304de011b0d6171641800f5299722b7ce073a0314eb"
+      },
+      {
+        "path": "runs/20261208-pf-realworld-smoke/sources.jsonl",
+        "present": true,
+        "texts": 42,
+        "sha256": "a98ca3e689698b615c34639e3b25499bd2ee88001b6f536d13f52a01bf957fc5"
+      },
+      {
+        "path": "runs/20261208-pf-realworld-smoke2/sources.jsonl",
+        "present": true,
+        "texts": 47,
+        "sha256": "8161787ecde0fac582bd6f7d58a64c349a380175072ced0fa1bd434399224733"
+      },
+      {
+        "path": "runs/20261208-pf-realworld-smoke2/amendments.jsonl",
+        "present": true,
+        "texts": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "runs/20261208-pf-realworld-smoke3/sources.jsonl",
+        "present": true,
+        "texts": 47,
+        "sha256": "8161787ecde0fac582bd6f7d58a64c349a380175072ced0fa1bd434399224733"
+      },
+      {
+        "path": "runs/20261208-pf-realworld-smoke3/amendments.jsonl",
+        "present": true,
+        "texts": 72,
+        "sha256": "3c48b0e5d2dbfc2a8a1d8660a246af6005e29b2b108b1d825970f1fbc695ab10"
+      },
+      {
+        "path": "runs/20261208-eu-4lang/amendments.jsonl",
+        "present": true,
+        "texts": 216,
+        "sha256": "06ea6cd643a8544062976f799ad2041253aff2d3020db0506cb952163abe01d1"
+      }
+    ],
+    "train_overlap_hits": 0,
+    "sources": {
+      "training_cfr_titles": {
+        "12": 16,
+        "20": 20,
+        "26": 20,
+        "29": 21,
+        "42": 20,
+        "47": 24
+      },
+      "training_catala_files": [
+        "catala:cf4c5ea4143f9f9c759628dd4bf94fd29bcdc4f0:NSW_community_gaming/nsw_art_union.catala_en",
+        "catala:cf4c5ea4143f9f9c759628dd4bf94fd29bcdc4f0:NSW_community_gaming/nsw_club_bingo.catala_en",
+        "catala:cf4c5ea4143f9f9c759628dd4bf94fd29bcdc4f0:NSW_community_gaming/nsw_draw_lottery.catala_en",
+        "catala:cf4c5ea4143f9f9c759628dd4bf94fd29bcdc4f0:NSW_community_gaming/nsw_progressive_lottery.catala_en"
+      ],
+      "problems": []
+    }
+  },
+  "blind_adjudication": {
+    "model": "gpt-4.1-mini-2025-04-14",
+    "prompt": "policyforge.eval.compile.compiler_prompt(version.compiler_view())",
+    "versions": 34,
+    "agreed": 34,
+    "disagreed": [],
+    "missing": []
+  },
+  "items": [
+    {
+      "id": "real-statutes-t14-denied-boarding-2011",
+      "family": "airline_denied_boarding",
+      "edit_kind": "relax",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 14,
+        "citation": "14 CFR 250.5",
+        "old": "73 FR 21026 (Apr. 18, 2008): 100% of fare up to $400; 200% up to $800",
+        "new": "76 FR 23110 (Apr. 25, 2011): 200% of fare up to $650; 400% up to $1,300",
+        "urls": [
+          "https://www.ecfr.gov/current/title-14/chapter-II/subchapter-A/part-250/section-250.5"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "progressive_brackets",
+        "caps",
+        "scoped_exceptions",
+        "precedence"
+      ],
+      "pair_count": 8,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 38,
+        "equivalent": 4,
+        "killed": 34,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-t14-denied-boarding-2023-rewrite",
+      "family": "airline_denied_boarding_editorial",
+      "edit_kind": "rewrite",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 14,
+        "citation": "14 CFR 250.5",
+        "old": "Current rule (inflation adjustment effective 2023): 200% up to $1,075; 400% up to $2,150",
+        "new": "Editorial restatement of the same rule as a decision table",
+        "urls": [
+          "https://www.ecfr.gov/current/title-14/chapter-II/subchapter-A/part-250/section-250.5"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "progressive_brackets",
+        "caps",
+        "scoped_exceptions",
+        "editorial_noop"
+      ],
+      "pair_count": 0,
+      "stability_cases": 10,
+      "mutants": {
+        "total": 37,
+        "equivalent": 2,
+        "killed": 35,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-t14-tarmac-international-2011",
+      "family": "airline_tarmac_delay",
+      "edit_kind": "tighten",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 14,
+        "citation": "14 CFR 259.4",
+        "old": "74 FR 68983 (Dec. 30, 2009): three-hour limit for domestic flights only",
+        "new": "76 FR 23110 (Apr. 25, 2011): rule extended to international flights with a four-hour limit",
+        "urls": [
+          "https://www.ecfr.gov/current/title-14/chapter-II/subchapter-A/part-259/section-259.4"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "scope_extension",
+        "scoped_exceptions",
+        "precedence",
+        "time_windows"
+      ],
+      "pair_count": 10,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 47,
+        "equivalent": 0,
+        "killed": 47,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-t14-bag-fee-refund-2024",
+      "family": "airline_bag_fee_refund",
+      "edit_kind": "relax",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 14,
+        "citation": "14 CFR part 260 (bag fee refunds)",
+        "old": "76 FR 23110 (2011): bag fee refunded only when the bag is lost",
+        "new": "89 FR 32760 (Apr. 26, 2024): also refunded when significantly delayed (12/15/30 hours)",
+        "urls": [
+          "https://www.ecfr.gov/current/title-14/chapter-II/subchapter-A/part-260"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "rolling_windows",
+        "tiered_thresholds",
+        "scoped_exceptions"
+      ],
+      "pair_count": 8,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 19,
+        "equivalent": 0,
+        "killed": 19,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-t14-significant-change-refund-2024",
+      "family": "airline_schedule_change_refund",
+      "edit_kind": "relax",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 14,
+        "citation": "14 CFR 260.2, 260.6",
+        "old": "Pre-2024 practice: refund owed when the carrier cancels the flight",
+        "new": "89 FR 32760 (Apr. 26, 2024): refund also owed for a significant change (3 h domestic / 6 h international, airport change, added connection, downgrade)",
+        "urls": [
+          "https://www.ecfr.gov/current/title-14/chapter-II/subchapter-A/part-260"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "disjunctive_triggers",
+        "scoped_thresholds",
+        "precedence"
+      ],
+      "pair_count": 8,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 23,
+        "equivalent": 0,
+        "killed": 23,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-t14-24-hour-cancellation-rewrite",
+      "family": "airline_24_hour_hold_editorial",
+      "edit_kind": "rewrite",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 14,
+        "citation": "14 CFR 259.5(b)(4)",
+        "old": "Current 24-hour reservation requirement",
+        "new": "Editorial restatement as an all-of checklist",
+        "urls": [
+          "https://www.ecfr.gov/current/title-14/chapter-II/subchapter-A/part-259/section-259.5"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "conjunctive_conditions",
+        "time_windows",
+        "editorial_noop"
+      ],
+      "pair_count": 0,
+      "stability_cases": 8,
+      "mutants": {
+        "total": 29,
+        "equivalent": 0,
+        "killed": 29,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-t7-snap-income-limits-fy2025",
+      "family": "snap_income_test",
+      "edit_kind": "relax",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 7,
+        "citation": "7 CFR 273.9(a)",
+        "old": "FNS FY2024 income eligibility standards (130% / 100% of poverty)",
+        "new": "FNS FY2025 income eligibility standards (130% / 100% of poverty)",
+        "urls": [
+          "https://www.ecfr.gov/current/title-7/subtitle-B/chapter-II/subchapter-C/part-273/section-273.9",
+          "https://www.fns.usda.gov/snap/recipient/eligibility"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "table_schedule",
+        "per_member_increment",
+        "scoped_exceptions",
+        "precedence"
+      ],
+      "pair_count": 9,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 46,
+        "equivalent": 2,
+        "killed": 44,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-t7-snap-income-fy2025-rewrite",
+      "family": "snap_income_test_editorial",
+      "edit_kind": "rewrite",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 7,
+        "citation": "7 CFR 273.9(a)",
+        "old": "FNS FY2025 income eligibility standards",
+        "new": "Editorial restatement as pass conditions",
+        "urls": [
+          "https://www.ecfr.gov/current/title-7/subtitle-B/chapter-II/subchapter-C/part-273/section-273.9"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "table_schedule",
+        "per_member_increment",
+        "editorial_noop"
+      ],
+      "pair_count": 0,
+      "stability_cases": 10,
+      "mutants": {
+        "total": 46,
+        "equivalent": 3,
+        "killed": 43,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-t7-snap-shelter-cap-fy2025",
+      "family": "snap_shelter_deduction",
+      "edit_kind": "boundary",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 7,
+        "citation": "7 CFR 273.9(d)(6)(ii)",
+        "old": "FY2024 excess shelter deduction cap $672",
+        "new": "FY2025 excess shelter deduction cap $712",
+        "urls": [
+          "https://www.ecfr.gov/current/title-7/subtitle-B/chapter-II/subchapter-C/part-273/section-273.9"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "caps",
+        "composed_amounts",
+        "scoped_exceptions",
+        "rounding"
+      ],
+      "pair_count": 8,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 14,
+        "equivalent": 0,
+        "killed": 14,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-t7-snap-dependent-care-uncap-2008",
+      "family": "snap_net_income",
+      "edit_kind": "relax",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 7,
+        "citation": "7 CFR 273.9(d)(4), 273.10(e)",
+        "old": "Dependent care deduction capped at $200 per child under 2 and $175 per other dependent",
+        "new": "Food, Conservation, and Energy Act of 2008 sec. 4103: cap removed (actual costs)",
+        "urls": [
+          "https://www.ecfr.gov/current/title-7/subtitle-B/chapter-II/subchapter-C/part-273/section-273.9"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "multi_step_composition",
+        "table_schedule",
+        "caps",
+        "scoped_exceptions",
+        "rounding"
+      ],
+      "pair_count": 10,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 66,
+        "equivalent": 2,
+        "killed": 64,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-t7-snap-abawd-fra-2023",
+      "family": "snap_abawd_time_limit",
+      "edit_kind": "exception",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 7,
+        "citation": "7 CFR 273.24",
+        "old": "Time limit applies to ages 18-49 with the standard exceptions",
+        "new": "Fiscal Responsibility Act of 2023 sec. 311 (from Sept. 1, 2023): ages 18-50; new exceptions for homeless individuals, veterans and former foster youth aged 24 or younger",
+        "urls": [
+          "https://www.ecfr.gov/current/title-7/subtitle-B/chapter-II/subchapter-C/part-273/section-273.24",
+          "https://www.fns.usda.gov/snap/fra-abawd-waivers"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "scoped_exceptions",
+        "age_bands",
+        "ordered_rules",
+        "rolling_windows"
+      ],
+      "pair_count": 11,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 52,
+        "equivalent": 0,
+        "killed": 52,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-t7-snap-abawd-obbba-2025",
+      "family": "snap_abawd_time_limit_2025",
+      "edit_kind": "tighten",
+      "source": {
+        "kind": "ecfr",
+        "license": "US-PD",
+        "cfr_title": 7,
+        "citation": "7 CFR 273.24",
+        "old": "FRA 2023 final phase (from Oct. 1, 2024): ages 18-54 with FRA exceptions",
+        "new": "Pub. L. 119-21 (July 4, 2025) sec. 10102: ages 18-64; dependent child under 14; FRA exceptions for homeless, veterans and former foster youth removed",
+        "urls": [
+          "https://www.ecfr.gov/current/title-7/subtitle-B/chapter-II/subchapter-C/part-273/section-273.24"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "scoped_exceptions",
+        "age_bands",
+        "ordered_rules",
+        "rolling_windows"
+      ],
+      "pair_count": 11,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 52,
+        "equivalent": 0,
+        "killed": 52,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-catala-irc121-tra1997",
+      "family": "home_sale_gain_exclusion",
+      "edit_kind": "relax",
+      "source": {
+        "kind": "catala",
+        "license": "Apache-2.0",
+        "citation": "26 U.S.C. 121",
+        "catala_file": "us_tax_code/section_121",
+        "old": "Pre-1997 section 121: one-time $125,000 exclusion ($62,500 separate) for sellers aged 55+, 3 of 5 years ownership and use",
+        "new": "Taxpayer Relief Act of 1997 sec. 312: $250,000 / $500,000 joint, 2 of 5 years, once per 2 years",
+        "urls": [
+          "https://github.com/CatalaLang/catala-examples",
+          "https://www.law.cornell.edu/uscode/text/26/121"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "eligibility_gates",
+        "caps",
+        "status_tables",
+        "rolling_windows"
+      ],
+      "pair_count": 9,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 30,
+        "equivalent": 0,
+        "killed": 30,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-catala-irc121-surviving-spouse-2007",
+      "family": "home_sale_surviving_spouse",
+      "edit_kind": "exception",
+      "source": {
+        "kind": "catala",
+        "license": "Apache-2.0",
+        "citation": "26 U.S.C. 121(b)(4), 121(c)",
+        "catala_file": "us_tax_code/section_121",
+        "old": "Surviving spouse filing single limited to $250,000",
+        "new": "Mortgage Forgiveness Debt Relief Act of 2007 (Pub. L. 110-142) sec. 7: $500,000 for an unmarried surviving spouse selling within 2 years of the death",
+        "urls": [
+          "https://github.com/CatalaLang/catala-examples",
+          "https://www.law.cornell.edu/uscode/text/26/121"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "proration",
+        "caps",
+        "scoped_exceptions",
+        "rolling_windows",
+        "rounding"
+      ],
+      "pair_count": 8,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 32,
+        "equivalent": 0,
+        "killed": 32,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-catala-allocations-familiales-2015",
+      "family": "family_allowance_fr",
+      "edit_kind": "tighten",
+      "source": {
+        "kind": "catala",
+        "license": "Apache-2.0",
+        "citation": "Code de la securite sociale L521-1, D521-1, D521-3",
+        "catala_file": "allocations_familiales",
+        "old": "Allowance paid at the full rate regardless of resources",
+        "new": "Loi 2014-1554 (LFSS 2015) art. 85 and decret 2015-611: modulation by resources (full, 1/2, 1/4)",
+        "urls": [
+          "https://github.com/CatalaLang/catala-examples",
+          "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000030680318"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "progressive_brackets",
+        "per_child_increments",
+        "means_test_tiers",
+        "scoped_exceptions",
+        "rounding"
+      ],
+      "pair_count": 9,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 44,
+        "equivalent": 0,
+        "killed": 44,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-catala-allocations-familiales-rewrite",
+      "family": "family_allowance_fr_editorial",
+      "edit_kind": "rewrite",
+      "source": {
+        "kind": "catala",
+        "license": "Apache-2.0",
+        "citation": "Code de la securite sociale L521-1, D521-1, D521-3",
+        "catala_file": "allocations_familiales",
+        "old": "Post-2015 modulated allowance",
+        "new": "Editorial restatement: ceilings first, then amount",
+        "urls": [
+          "https://github.com/CatalaLang/catala-examples"
+        ]
+      },
+      "values": "official",
+      "structures": [
+        "progressive_brackets",
+        "means_test_tiers",
+        "rounding",
+        "editorial_noop"
+      ],
+      "pair_count": 0,
+      "stability_cases": 12,
+      "mutants": {
+        "total": 55,
+        "equivalent": 0,
+        "killed": 55,
+        "kill_rate": 1.0
+      }
+    },
+    {
+      "id": "real-statutes-catala-aides-logement-2017-cut",
+      "family": "housing_aid_fr",
+      "edit_kind": "tighten",
+      "source": {
+        "kind": "catala",
+        "license": "Apache-2.0",
+        "citation": "Code de la construction et de l'habitation (APL)",
+        "catala_file": "aides_logement",
+        "old": "APL formula with the 10-euro non-payment threshold",
+        "new": "Decret 2017-1413 (Sept. 28, 2017): every monthly aid reduced by 5 euros before the threshold",
+        "urls": [
+          "https://github.com/CatalaLang/catala-examples",
+          "https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000035676246"
+        ]
+      },
+      "values": "rounded",
+      "structures": [
+        "multi_step_composition",
+        "zone_tables",
+        "per_dependent_increments",
+        "floors",
+        "thresholds",
+        "rounding"
+      ],
+      "pair_count": 10,
+      "stability_cases": 0,
+      "mutants": {
+        "total": 45,
+        "equivalent": 0,
+        "killed": 45,
+        "kill_rate": 1.0
+      }
+    }
+  ]
+}

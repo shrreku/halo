@@ -1,0 +1,130 @@
+source = "https://apps.wsdot.wa.gov/travel/roads-bridges/toll-roads-bridges-tunnels/sr-520-bridge-tolling"
+
+[[policies]]
+edit_kind = "exception"
+structures = ["composed_fees", "scoped_exceptions", "precedence_override", "rounding"]
+note = "The commuter credit moves across the axle step for tag trips; plate and mail fees sit outside it."
+fields = [
+  {name="route", type="enum", values=["river", "island"], description="Bridge crossed."},
+  {name="axles", type="int", description="Axles on the vehicle including its trailer, at least two."},
+  {name="billing", type="enum", values=["tag", "plate", "mail"], description="How this trip is billed."},
+  {name="commuter", type="bool", description="Enrollment in the commuter concession."},
+  {name="busy", type="bool", description="Trip falls in a peak-rate window."},
+]
+policy = '''
+Bridge district | Tariff for an individual crossing
+
+Begin with the two-axle toll. River is $4.45 at peak and $2.35 otherwise. Island is $3.15 at peak and $1.55 otherwise. For every axle beyond two, add $1.75 at River or $1.25 at Island.
+
+Commuter concession. @edit@ Take one quarter of the qualifying amount, rounding the credit down to whole cents.
+
+After any credit has been taken off, add 35 cents for plate billing or $2.10 for a mailed bill. Tag bills carry no billing fee. Return the collected amount in cents.
+'''
+old_clause = "On a tag trip by an enrolled commuter, the concession applies to the two-axle toll only."
+new_clause = "On a tag trip by an enrolled commuter, the concession applies to the full axle-adjusted toll except at peak on Island, where it covers the two-axle toll only."
+strata = ["ordinary","ordinary","boundary","priority","exception","scope","boundary","coverage"]
+witnesses = [
+  ["river",3,"tag",true,false,352,308],
+  ["river",3,"tag",true,true,509,465],
+  ["island",3,"tag",true,false,242,210],
+  ["river",4,"tag",true,false,527,439],
+  ["island",4,"tag",true,false,367,304],
+  ["river",5,"tag",true,true,859,728],
+  ["river",6,"tag",true,false,877,702],
+  ["island",5,"tag",true,false,492,398],
+  ["river",2,"tag",true,false,177,177],
+  ["island",2,"tag",true,true,237,237],
+  ["island",3,"tag",true,true,362,362],
+  ["island",4,"plate",true,false,440,440],
+  ["river",3,"mail",true,true,830,830],
+  ["river",5,"tag",false,true,970,970],
+  ["river",6,"tag",false,false,935,935],
+  ["island",5,"tag",true,true,612,612],
+]
+old_code = "base"
+new_code = 'base if route == "island" and case["busy"] else total'
+program = '''
+def decide(case):
+    route = case["route"]
+    if route == "river":
+        base = 445 if case["busy"] else 235
+        axle_fee = 175
+    else:
+        base = 315 if case["busy"] else 155
+        axle_fee = 125
+    total = base + (case["axles"] - 2) * axle_fee
+    billing = case["billing"]
+    if billing == "tag" and case["commuter"]:
+        basis = @edit@
+        total = total - basis // 4
+    if billing == "plate":
+        return total + 35
+    if billing == "mail":
+        return total + 210
+    return total
+'''
+
+[[policies]]
+edit_kind = "override"
+structures = ["ordered_rules", "scoped_exceptions", "precedence_override", "date_windows", "defaults", "composed_fees"]
+note = "A closure can admit a second credit, but only against the bridge toll within the time window and after classification."
+fields = [
+  {name="first_minute", type="int", description="First crossing time in minutes from a shared origin."},
+  {name="next_minute", type="int", description="Return crossing time on the same clock, at or after the first."},
+  {name="tag", type="bool", description="Both crossings were registered to the same transponder."},
+  {name="detour", type="bool", description="Return was across a different bridge on a signed detour."},
+  {name="closure", type="bool", description="District marked the first bridge temporarily closed."},
+  {name="base", type="int", unit="cents", description="Return toll before credits or billing charges, nonnegative."},
+]
+policy = '''
+Crossing desk / Return-trip credit
+
+Use the elapsed time between crossings, even when the return is on the next day. Use the first entry below that fits.
+1. Accounts without a shared tag never get a return-trip credit.
+2. A signed detour uses the detour credit. @edit@
+3. For any other tagged return, credit $1.30 if the return is within 40 minutes, counting the 40th minute.
+4. In all other cases there is no credit.
+
+Apply the one credit against the return toll, with a floor of zero. Add a $1.80 billing charge only if the crossings lacked a shared tag. Return the result in cents.
+'''
+old_clause = "Allow 75 cents on a signed detour within 25 minutes inclusive. A longer detour earns nothing."
+new_clause = "A closure detour within 55 minutes inclusive gets $1.90. If it does not qualify for that rate, allow the ordinary detour credit of 75 cents within 25 minutes inclusive. A longer detour earns nothing."
+strata = ["boundary","exception","priority","scope","boundary","ordinary","coverage","exception"]
+witnesses = [
+  [1410,1435,true,true,true,250,175,60],
+  [1419,1445,true,true,true,250,250,60],
+  [1439,1479,true,true,true,100,100,0],
+  [10,11,true,true,true,125,50,0],
+  [23,78,true,true,true,199,199,9],
+  [150,150,true,true,true,120,45,0],
+  [9,44,true,true,true,49,49,0],
+  [5,29,true,true,true,190,115,0],
+  [1410,1435,true,true,false,250,175,175],
+  [1419,1445,true,true,false,250,250,250],
+  [1439,1479,true,false,true,100,0,0],
+  [10,11,false,true,true,125,305,305],
+  [23,79,true,true,true,199,199,199],
+  [150,150,true,true,true,39,0,0],
+  [9,50,true,false,true,49,49,49],
+  [5,29,true,true,false,190,115,115],
+]
+old_code = '''
+        credit = 75 if elapsed <= 25 else 0'''
+new_code = '''
+        if case["closure"] and elapsed <= 55:
+            credit = 190
+        else:
+            credit = 75 if elapsed <= 25 else 0'''
+program = '''
+def decide(case):
+    elapsed = case["next_minute"] - case["first_minute"]
+    base = case["base"]
+    if not case["tag"]:
+        return base + 180
+    credit = 0
+    if case["detour"]:
+@edit@
+    elif elapsed <= 40:
+        credit = 130
+    return max(0, base - credit)
+'''

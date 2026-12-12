@@ -1,0 +1,335 @@
+{
+  "split": "screen-v2",
+  "authorship": "Original fictional prose and manually authored case tables adapted from public agency policies.",
+  "generated_with": [
+    "fixtures/screen-v2/build_amendments.py"
+  ],
+  "amendment_count": 24,
+  "families": [
+    "bridge_toll",
+    "building_permit",
+    "childcare_subsidy",
+    "court_filing",
+    "electric_meter",
+    "passport",
+    "pet_licensing",
+    "property_tax",
+    "recreational_fishing",
+    "tax_filing",
+    "trademark",
+    "waste_transfer"
+  ],
+  "sha256": "8033d7c89acaa10d69b733bc734fa138385e30e44b5631a0c7671a1244b545be",
+  "structures": {
+    "composed_fees": 12,
+    "date_windows": 13,
+    "defaults": 15,
+    "ordered_rules": 14,
+    "precedence_override": 22,
+    "progressive_rounding": 6,
+    "rounding": 1,
+    "scoped_exceptions": 23
+  },
+  "pair_count": 192,
+  "verified_decisions": 768,
+  "items": [
+    {
+      "id": "screen-v2-bridge_toll-01",
+      "family": "bridge_toll",
+      "source": "https://apps.wsdot.wa.gov/travel/roads-bridges/toll-roads-bridges-tunnels/sr-520-bridge-tolling",
+      "structures": [
+        "composed_fees",
+        "scoped_exceptions",
+        "precedence_override",
+        "rounding"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-bridge_toll-02",
+      "family": "bridge_toll",
+      "source": "https://apps.wsdot.wa.gov/travel/roads-bridges/toll-roads-bridges-tunnels/sr-520-bridge-tolling",
+      "structures": [
+        "ordered_rules",
+        "scoped_exceptions",
+        "precedence_override",
+        "date_windows",
+        "defaults",
+        "composed_fees"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-building_permit-01",
+      "family": "building_permit",
+      "source": "https://www.seattle.gov/construction-and-inspections/permits/how-much-will-your-permit-cost",
+      "structures": [
+        "progressive_rounding",
+        "composed_fees",
+        "scoped_exceptions",
+        "precedence_override"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-building_permit-02",
+      "family": "building_permit",
+      "source": "https://www.seattle.gov/construction-and-inspections/permits/how-much-will-your-permit-cost",
+      "structures": [
+        "ordered_rules",
+        "scoped_exceptions",
+        "precedence_override",
+        "defaults"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-childcare_subsidy-01",
+      "family": "childcare_subsidy",
+      "source": "https://www.dcyf.wa.gov/services/earlylearning-childcare/getting-help/wccc",
+      "structures": [
+        "composed_fees",
+        "progressive_rounding",
+        "precedence_override",
+        "scoped_exceptions"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-childcare_subsidy-02",
+      "family": "childcare_subsidy",
+      "source": "https://www.dcyf.wa.gov/services/earlylearning-childcare/getting-help/wccc",
+      "structures": [
+        "ordered_rules",
+        "date_windows",
+        "defaults",
+        "scoped_exceptions",
+        "precedence_override"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-court_filing-01",
+      "family": "court_filing",
+      "source": "https://www.uscourts.gov/court-programs/fees/district-court-miscellaneous-fee-schedule",
+      "structures": [
+        "ordered_rules",
+        "composed_fees",
+        "scoped_exceptions",
+        "precedence_override",
+        "defaults"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-court_filing-02",
+      "family": "court_filing",
+      "source": "https://www.uscourts.gov/court-programs/fees/district-court-miscellaneous-fee-schedule",
+      "structures": [
+        "ordered_rules",
+        "scoped_exceptions",
+        "precedence_override",
+        "date_windows",
+        "defaults"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-electric_meter-01",
+      "family": "electric_meter",
+      "source": "https://powerlines.seattle.gov/2026/04/15/residential-time-of-use-rate-coming-may-2026/",
+      "structures": [
+        "progressive_rounding",
+        "composed_fees",
+        "ordered_rules",
+        "precedence_override"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-electric_meter-02",
+      "family": "electric_meter",
+      "source": "https://powerlines.seattle.gov/2026/04/15/residential-time-of-use-rate-coming-may-2026/",
+      "structures": [
+        "date_windows",
+        "ordered_rules",
+        "scoped_exceptions",
+        "precedence_override",
+        "defaults"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-passport-01",
+      "family": "passport",
+      "source": "https://travel.state.gov/en/passports/apply/help/fees.html",
+      "structures": [
+        "composed_fees",
+        "scoped_exceptions",
+        "precedence_override"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-passport-02",
+      "family": "passport",
+      "source": "https://travel.state.gov/en/passports/apply/help/fees.html",
+      "structures": [
+        "ordered_rules",
+        "date_windows",
+        "scoped_exceptions",
+        "defaults",
+        "precedence_override"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-pet_licensing-01",
+      "family": "pet_licensing",
+      "source": "https://web5.seattle.gov/animal-shelter/license/licensing-fees",
+      "structures": [
+        "composed_fees",
+        "date_windows",
+        "scoped_exceptions",
+        "precedence_override"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-pet_licensing-02",
+      "family": "pet_licensing",
+      "source": "https://web5.seattle.gov/animal-shelter/license/licensing-fees",
+      "structures": [
+        "ordered_rules",
+        "scoped_exceptions",
+        "date_windows",
+        "defaults",
+        "precedence_override"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-property_tax-01",
+      "family": "property_tax",
+      "source": "https://dor.wa.gov/taxes-rates/property-tax/property-tax-exemptions-and-deferrals/property-tax-exemption-senior-citizens-and-people-disabilities",
+      "structures": [
+        "ordered_rules",
+        "scoped_exceptions",
+        "precedence_override",
+        "defaults",
+        "date_windows"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-property_tax-02",
+      "family": "property_tax",
+      "source": "https://dor.wa.gov/taxes-rates/property-tax/property-tax-exemptions-and-deferrals/property-tax-exemption-senior-citizens-and-people-disabilities",
+      "structures": [
+        "date_windows",
+        "scoped_exceptions",
+        "precedence_override",
+        "defaults"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-recreational_fishing-01",
+      "family": "recreational_fishing",
+      "source": "https://wdfw.wa.gov/licenses/fishing/types-fees",
+      "structures": [
+        "composed_fees",
+        "scoped_exceptions",
+        "precedence_override",
+        "defaults"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-recreational_fishing-02",
+      "family": "recreational_fishing",
+      "source": "https://wdfw.wa.gov/licenses/fishing/types-fees",
+      "structures": [
+        "ordered_rules",
+        "scoped_exceptions",
+        "date_windows",
+        "precedence_override",
+        "defaults"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-tax_filing-01",
+      "family": "tax_filing",
+      "source": "https://www.irs.gov/payments/failure-to-file-penalty",
+      "structures": [
+        "progressive_rounding",
+        "composed_fees",
+        "date_windows",
+        "scoped_exceptions",
+        "precedence_override"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-tax_filing-02",
+      "family": "tax_filing",
+      "source": "https://www.irs.gov/payments/failure-to-file-penalty",
+      "structures": [
+        "ordered_rules",
+        "date_windows",
+        "precedence_override",
+        "defaults",
+        "scoped_exceptions"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-trademark-01",
+      "family": "trademark",
+      "source": "https://www.uspto.gov/trademarks/trademark-fee-information",
+      "structures": [
+        "progressive_rounding",
+        "composed_fees",
+        "scoped_exceptions"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-trademark-02",
+      "family": "trademark",
+      "source": "https://www.uspto.gov/trademarks/trademark-fee-information",
+      "structures": [
+        "ordered_rules",
+        "date_windows",
+        "scoped_exceptions",
+        "precedence_override",
+        "defaults"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-waste_transfer-01",
+      "family": "waste_transfer",
+      "source": "https://cdn.kingcounty.gov/en/dept/dnrp/waste-services/garbage-recycling-compost/solid-waste-facilities/disposal-fees",
+      "structures": [
+        "progressive_rounding",
+        "composed_fees",
+        "scoped_exceptions"
+      ],
+      "pair_count": 8
+    },
+    {
+      "id": "screen-v2-waste_transfer-02",
+      "family": "waste_transfer",
+      "source": "https://cdn.kingcounty.gov/en/dept/dnrp/waste-services/garbage-recycling-compost/solid-waste-facilities/disposal-fees",
+      "structures": [
+        "ordered_rules",
+        "scoped_exceptions",
+        "precedence_override",
+        "defaults"
+      ],
+      "pair_count": 8
+    }
+  ]
+}

@@ -1,0 +1,127 @@
+source = "https://travel.state.gov/en/passports/apply/help/fees.html"
+
+[[policies]]
+edit_kind = "exception"
+structures = ["composed_fees", "scoped_exceptions", "precedence_override"]
+note = "The waiver moves from the application fee to application plus acceptance only for adults; expedited service keeps its age and product limits."
+fields = [
+ {name="product", type="enum", values=["card","book","both"], description="Documents requested on one application."},
+ {name="child", type="bool", description="Applicant is under 16."},
+ {name="in_person", type="bool", description="Application is taken by an acceptance office."},
+ {name="waiver", type="bool", description="A consular replacement waiver is recorded."},
+ {name="rush", type="bool", description="Expedited handling requested."},
+ {name="delivery", type="bool", description="Express return shipment requested."},
+]
+policy = '''
+Document counter | Single-application payment slip
+
+Issue a single receipt using the following rates.
+
+| Product | Adult | Under 16 |
+| Card | $30 | $15 |
+| Book | $130 | $100 |
+| Both | $150 | $110 |
+
+An in-person acceptance office adds $35 for handling. The consular replacement waiver cancels the document fee for any product. @edit@
+
+Expedite is $60 once per application, even with a waiver, except that a child applying for a card alone cannot be expedited. Express return shipment is $21.36 if requested for an application that includes a book. Collect both eligible optional charges when both were requested. Return cents.
+'''
+old_clause = "Acceptance handling is still payable."
+new_clause = "Acceptance handling is also waived for an adult, but stays payable for a child."
+strata = ["priority","ordinary","scope","coverage","ordinary","exception","boundary","coverage"]
+witnesses = [
+ ["card",false,true,true,true,true,9500,6000],
+ ["book",false,true,true,true,true,11636,8136],
+ ["both",false,true,true,false,true,5636,2136],
+ ["both",false,true,true,true,false,9500,6000],
+ ["card",false,true,true,false,true,3500,0],
+ ["card",false,true,true,false,false,3500,0],
+ ["book",false,true,true,false,false,3500,0],
+ ["book",false,true,true,false,true,5636,2136],
+ ["card",true,true,true,true,true,3500,3500],
+ ["book",false,false,true,true,true,8136,8136],
+ ["both",true,true,true,false,true,5636,5636],
+ ["both",false,true,false,true,false,24500,24500],
+ ["card",false,false,true,false,true,0,0],
+ ["card",true,true,false,false,false,5000,5000],
+ ["book",true,true,false,false,false,13500,13500],
+ ["book",false,true,false,false,true,18636,18636],
+]
+old_code = 'case["in_person"]'
+new_code = 'case["in_person"] and (child or not waiver)'
+program = '''
+def decide(case):
+    product = case["product"]
+    child = case["child"]
+    waiver = case["waiver"]
+    document = 0
+    if not waiver:
+        if product == "card":
+            document = 1500 if child else 3000
+        elif product == "book":
+            document = 10000 if child else 13000
+        else:
+            document = 11000 if child else 15000
+    handling = 3500 if @edit@ else 0
+    rush = 6000 if case["rush"] and not (child and product == "card") else 0
+    delivery = 2136 if case["delivery"] and product != "card" else 0
+    return document + handling + rush + delivery
+'''
+
+[[policies]]
+edit_kind = "override"
+structures = ["ordered_rules", "date_windows", "scoped_exceptions", "defaults", "precedence_override"]
+note = "A near departure opens the appointment route sooner, while loss and expiration continue to gate renewal by mail."
+outputs = ["wait","appointment","by_mail","standard"]
+fields = [
+ {name="departure_day", type="int", description="Ticketed departure as a signed day number."},
+ {name="today", type="int", description="Review day on the same day-number clock."},
+ {name="ticket", type="bool", description="A ticket for the recorded departure was verified."},
+ {name="lost", type="bool", description="Most recent document was lost."},
+ {name="expired_days", type="int", unit="days", description="Days since last document expired; negative if still valid."},
+ {name="minor_issue", type="bool", description="Last document was issued before the applicant turned 16."},
+]
+policy = '''
+Dispatch note | Choose one service route
+
+Use the first applicable instruction.
+- Verified departure before today: wait for a new booking.
+- Verified departure today or in the next @edit@ calendar days: urgent appointment. This option is open even for lost documents or documents issued to children.
+- Otherwise renew by mail if the last document is available, was issued at age 16 or later and expired no more than 365 days ago (including documents still valid).
+- Route every remaining applicant to standard service. An unverified booking has no effect on routing.
+'''
+old_clause = "ten"
+new_clause = "fourteen"
+strata = ["boundary","boundary","exception","scope","ordinary","coverage","priority","ordinary"]
+witnesses = [
+ [11,0,true,false,365,false,"by_mail","appointment"],
+ [14,0,true,false,366,false,"standard","appointment"],
+ [1,-10,true,true,0,false,"standard","appointment"],
+ [2,-10,true,false,-20,true,"standard","appointment"],
+ [1012,1000,true,false,0,false,"by_mail","appointment"],
+ [1113,1100,true,true,400,true,"standard","appointment"],
+ [4,-10,true,false,-1,false,"by_mail","appointment"],
+ [3,-10,true,false,367,false,"standard","appointment"],
+ [10,0,true,false,365,false,"appointment","appointment"],
+ [15,0,true,false,366,false,"standard","standard"],
+ [1,-10,false,true,0,false,"standard","standard"],
+ [-11,-10,true,false,-20,true,"wait","wait"],
+ [1012,1000,false,false,0,false,"by_mail","by_mail"],
+ [1100,1100,true,true,400,true,"appointment","appointment"],
+ [4,-10,false,false,-1,false,"by_mail","by_mail"],
+ [3,4,true,false,367,false,"wait","wait"],
+]
+old_code = "10"
+new_code = "14"
+program = '''
+def decide(case):
+    if case["ticket"]:
+        notice = case["departure_day"] - case["today"]
+        if notice < 0:
+            return "wait"
+        if notice <= @edit@:
+            return "appointment"
+    if not case["lost"] and not case["minor_issue"] and case["expired_days"] <= 365:
+        return "by_mail"
+    return "standard"
+'''

@@ -1,0 +1,66 @@
+# PolicyForge-RSI Dream Native-Voice Offline Self-Distillation (scripts/training/distillation/self_distill.py)
+# on Qwen3-4B-Instruct (ft-hf). Trains on 0/8 Dream-queue native-voice bare-code rewrites and hard failures:
+# student sees the bare amendment prompt; privileged teacher (same weights) sees C1 counterexamples ({answer})
+# plus the verified reference program ({solution}), supervising shared response tokens via generalized JSD
+# with a frozen reference anchor (reference_kl_coef: 0.06) and EOS excluded from OPD.
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+model_revision: cdbee75f17c01a7cc42f958dc650907174af0554
+# Byte-matched to Qwen3's native chat template generation prompt.
+assistant_message_template: "<|im_start|>assistant\n"
+train_on_completions_only: true
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+
+# Runtime dataset (overridden via --dataset on Brev / HF Jobs / Colab).
+# Rows: messages (conversation), answer (C1 counterexamples), solution (verified rule), passed (0/1).
+dataset: data/rsi/dream-sdpo-native.jsonl
+conversation_field: messages
+sdpg_answer_field: answer
+privileged_solution_field: solution
+# Native bare-code hint: strictly instructs a single ```python block defining decide(case) with zero prose preface.
+sdpg_hint_template: "\n[Feedback on an earlier attempt]\n{answer}\n[Verified reference program]\n{solution}\nReturn ONLY one ```python code block defining decide(case) with zero prose preface and no trailing commentary. Do NOT mention this feedback.\n"
+sdpg_loss: jensen_shannon
+sdpg_jsd_beta: 0.5
+# SFT term weighted by passed**4 / mean; OPD stays active on failed rows so the teacher distribution repairs them.
+confidence_field: passed
+confidence_weight_opd: false
+opd_exclude_eos: true
+reference_kl_coef: 0.06
+use_chunked_distillation_loss: true
+max_length: 3072
+remove_unused_columns: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 1
+learning_rate: 1.5e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+save_strategy: epoch
+save_only_model: true
+eval_strategy: "no"
+output_dir: checkpoints/qwen3-4b-rsi-dream-sdpo-native
+logging_steps: 5
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

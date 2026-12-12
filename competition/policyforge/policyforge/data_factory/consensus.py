@@ -335,18 +335,41 @@ def stratified_cases(schema: list[Field], seed_cases: list[dict], texts: tuple[s
                 token = token.replace(",", "")
                 numbers.append(float(token) if "." in token else int(token))
     names = [field.name for field in schema]
-    pools = [_values(field, [case[field.name] for case in seed_cases], numbers) for field in schema]
-    date_columns = {field.name for field in schema if field.type == "str"
-                    and _date_values([case[field.name] for case in seed_cases])}
+    missing_fields: set[str] = set()
+    none_fields: set[str] = set()
+    present_by_field: list[list] = []
+    for field in schema:
+        present = []
+        for case in seed_cases:
+            if field.name not in case:
+                missing_fields.add(field.name)
+            elif case[field.name] is None:
+                none_fields.add(field.name)
+            else:
+                present.append(case[field.name])
+        present_by_field.append(present)
+    pools = [_values(field, present, numbers) for field, present in zip(schema, present_by_field, strict=True)]
+    date_columns = {field.name for field, present in zip(schema, present_by_field, strict=True)
+                    if field.type == "str" and _date_values(present)}
     rng = Random(seed)
     cases = {json_text(case): case for case in seed_cases}
     boundary = set(cases)
 
-    probes = [(index, value) for index, pool in enumerate(pools) for value in pool]
+    _OMIT = object()
+    probes: list[tuple[int, object]] = [(index, value) for index, pool in enumerate(pools) for value in pool]
+    if missing_fields or none_fields:
+        for index, field in enumerate(schema):
+            if field.name in missing_fields:
+                probes.append((index, _OMIT))
+            if field.name in none_fields:
+                probes.append((index, None))
     rng.shuffle(probes)
     for index, value in probes[:count]:
         base = dict(rng.choice(seed_cases))
-        base[names[index]] = value
+        if value is _OMIT:
+            base.pop(names[index], None)
+        else:
+            base[names[index]] = value
         key = json_text(base)
         cases[key] = base
         boundary.add(key)
@@ -360,6 +383,11 @@ def stratified_cases(schema: list[Field], seed_cases: list[dict], texts: tuple[s
             break
         case = {}
         for field, pool in zip(schema, pools):
+            if field.name in missing_fields and rng.random() < 0.25:
+                continue
+            if field.name in none_fields and rng.random() < 0.20:
+                case[field.name] = None
+                continue
             if index % 3 == 0 and field.type in ("int", "float"):
                 center = rng.choice(pool)
                 radius = min(max(20, int(abs(center) * 0.2)), 1_000_000)
@@ -414,8 +442,15 @@ def _pair_cases(cases: list[dict], boundary: set[str], old: list, new: list, *,
     if min(len(changed), len(unchanged)) < 8 or not any(json_text(case) in boundary for case in unchanged):
         raise Rejected("insufficient changed or unchanged witnesses, including boundary controls")
 
+    _MISSING = object()
+
     def distance(left, right):
-        differing = [(a, b) for a, b in zip(left.values(), (right[key] for key in left)) if not exact_value(a, b)]
+        differing = []
+        for key in left.keys() | right.keys():
+            a = left.get(key, _MISSING)
+            b = right.get(key, _MISSING)
+            if a is _MISSING or b is _MISSING or not exact_value(a, b):
+                differing.append((a, b))
         numeric = sum(min(abs(a - b), 1e12) for a, b in differing if type(a) in (int, float)
                       and type(b) in (int, float))
         return len(differing), numeric

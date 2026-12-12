@@ -1,0 +1,79 @@
+# White Circle reward ablation arm: the C1 smoke recipe plus the compiler-quality policies at weight 0.25.
+# Run through experiments/rl_online/launch.py --recipe recipes/qwen3-4b-online-dapo-wc.yaml --wc-run-id RUN with
+# the merged Qwen v2 s101 checkpoint-73. WHITECIRCLE_API_KEY is forwarded by name; policy ids are in
+# policyforge/rl/wc_policy_ids.json (the test suite keeps the two in sync).
+# The launcher gives vLLM GPU 0 and a one-rank Halo trainer GPU 1.
+model_name_or_path: models/qwen-v2-s101-73-merged
+attn_implementation: sdpa
+dtype: bfloat16
+bf16: true
+use_liger_kernel: false
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.0
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+dataset: data/online-dapo/prompts.jsonl
+prompt_field: prompt
+answer_field: answer
+remove_unused_columns: false
+rewards:
+  - source: policyforge_pairs
+    weight: 1.0
+  - source: whitecircle
+    name: compiler_quality
+    environment_id: d3f5048f-90da-4d2d-b19f-5de24c62e0b5
+    policies:
+      - c0f979ac-3296-4bd5-a7d3-ede1ca350517  # pf-compiler-addresses-every-clause
+      - 71e8d698-d9a0-4de5-b2f3-bfe70f597f56  # pf-compiler-no-constant-stub
+      - 160f278b-977b-47fc-a25d-5bd4fa600a8b  # pf-compiler-no-truncation-or-loop
+      - 6d3d9111-0b66-4a35-89b7-c1db97f58dc1  # pf-compiler-no-unstated-prerequisites
+    weight: 0.25
+    on_error: neutral  # no verdict means zero contribution, the row stays in its group
+    request_timeout: 20
+    max_retries: 2
+    max_concurrency: 8
+
+loss_type: dapo
+beta: 0.04
+use_bias_correction_kl: false
+scale_rewards: batch
+drop_degenerate_groups: true
+mask_truncated_completions: false  # The C1 grader gives clipped completions zero reward.
+vllm_importance_sampling_correction: true
+use_chunked_grpo_logprobs: true
+num_iterations: 1
+num_generations: 8
+epsilon: 0.2
+epsilon_high: 0.28  # DAPO clip-higher
+temperature: 1.0
+top_p: 1.0
+
+per_device_train_batch_size: 4
+gradient_accumulation_steps: 16  # 64 completions = 8 prompts x 8 samples per step
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+max_steps: 5
+learning_rate: 1.0e-5  # LoRA RL needs about 10x the full-weight rate
+lr_scheduler_type: constant_with_warmup
+warmup_steps: 3
+max_grad_norm: 1.0
+max_prompt_length: 2048
+max_completion_length: 1024
+seed: 101
+data_seed: 101
+
+use_vllm: true
+vllm_mode: server
+vllm_server_host: 127.0.0.1
+vllm_server_port: 8000
+vllm_server_timeout: 45.0
+output_dir: checkpoints/qwen3-4b-online-dapo-wc
+save_strategy: steps
+save_steps: 5
+save_only_model: true
+logging_steps: 1
+logging_first_step: true
+report_to: []

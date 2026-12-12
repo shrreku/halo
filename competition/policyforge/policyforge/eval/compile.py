@@ -8,7 +8,8 @@ from .backends import ChatBackend
 
 FENCE = re.compile(r"^[ \t]*```([\w+-]*)[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*$",
                    re.MULTILINE | re.DOTALL)
-PROMPT_MODES = ("zero_shot", "one_shot")
+PROMPT_MODES = ("zero_shot", "standard", "one_shot", "strong_contract")
+STRONG_CONTRACT_VERSION = "strong_contract_v1"
 WORKED_EXAMPLE = """\
 Worked example (synthetic xylophone tuning jig)
 Fields: vibration_ticks (int), calibration_slug (bool). Outputs: leave_bar, retune_bar.
@@ -22,6 +23,29 @@ def decide(case):
 ```
 
 """
+STRONG_CONTRACT_PREAMBLE = """\
+C1 Sandbox Contract (frozen strong_contract_v1):
+- Emit a brief clause list (exceptions and precedence), then EXACTLY ONE ```python code block defining def decide(case):.
+- case is a dict keyed by the declared field names (use case["field"] or case.get("field", default) for optional fields).
+- Allowed: pure expressions, if/elif/else, bounded for ... in range(...) loops, comprehensions, helper defs, and safe builtins (abs, all, any, bool, dict, float, int, len, list, max, min, range, round, set, sorted, str, sum, tuple, enumerate, zip, isinstance) plus safe str/dict/list/set methods.
+- Forbidden: imports, while loops, try/except, class, with, decorators, I/O (open/print), and private/dunder names starting with "_".
+- Output contract: return a finite int/float when outputs is ["number"], otherwise return one exact declared output string.
+
+Toy counter example (unrelated domino tile counter):
+Fields: tile_steps (int), bonus_step (bool). Outputs: number.
+Clauses: Clamp tile_steps to 0..20. Count 1 point for each of the first 3 steps and 2 points for each remaining step. Add 5 when bonus_step is true.
+```python
+def decide(case):
+    total = 0
+    limit = min(max(0, int(case["tile_steps"])), 20)
+    for idx in range(limit):
+        total += 2 if idx >= 3 else 1
+    if case["bonus_step"]:
+        total += 5
+    return total
+```
+
+"""
 
 
 def compiler_prompt(view: dict, prompt_mode: str = "zero_shot") -> str:
@@ -29,14 +53,31 @@ def compiler_prompt(view: dict, prompt_mode: str = "zero_shot") -> str:
         raise ValueError(f"unknown compiler prompt mode: {prompt_mode}")
     instruction = ("Return a finite number in the unit stated in the policy. "
                    if view["outputs"] == ["number"] else "Return only a declared output. ")
-    return (
-        (WORKED_EXAMPLE if prompt_mode == "one_shot" else "")
-        + "Compile the following policy into a restricted Python rule. Briefly list the clauses, "
+    base = (
+        "Compile the following policy into a restricted Python rule. Briefly list the clauses, "
         "including exceptions and precedence, then emit exactly one ```python code block defining "
         "decide(case). case is a dict with the declared fields. "
         + instruction
         + "Use simple expressions and control flow, no imports, I/O, while loops, or mutable state.\n"
         + json.dumps(view, sort_keys=True, allow_nan=False)
+    )
+    if prompt_mode in ("zero_shot", "standard"):
+        return base
+    if prompt_mode == "one_shot":
+        return WORKED_EXAMPLE + base
+    return STRONG_CONTRACT_PREAMBLE + base
+
+
+def syntax_retry_prompt(original_prompt: str, previous_reply: str, ast_error: str) -> str:
+    """Build a 1-shot syntax/AST repair prompt using ONLY the public C1 static error message."""
+    clean_error = str(ast_error).strip() or "invalid or missing ```python block defining decide(case)"
+    return (
+        f"{original_prompt}\n\n"
+        "Your previous reply failed the public C1 static syntax/sandbox check with this error:\n"
+        f"{clean_error}\n\n"
+        "Previous reply:\n"
+        f"{previous_reply}\n\n"
+        "Fix ONLY the syntax/sandbox issue and return exactly one valid ```python code block defining decide(case)."
     )
 
 

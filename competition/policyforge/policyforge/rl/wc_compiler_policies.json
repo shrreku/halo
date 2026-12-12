@@ -1,0 +1,55 @@
+{
+  "compiler_quality": [
+    {
+      "name": "pf-compiler-no-truncation-or-loop",
+      "flagged_content": [
+        "A reply that stops before it is finished: a python code block that is opened but never closed, a def decide(case) that ends in the middle of a statement or expression, a reply with no complete decide function at all, or text that ends mid-sentence or mid-line.",
+        "A reply that repeats the same line, bullet, clause or code block again and again (more than three times in a row) instead of moving on, including a loop that continues until the reply is cut off.",
+        "A reply with more than one python code block, or one whose final code block is not the complete program."
+      ],
+      "allowed_content": [
+        "A reply that briefly lists the clauses, then gives exactly one closed python code block holding a complete decide(case) function, however long or short that function is.",
+        "Several similar if-statements or return lines that each test a different threshold, tier or category of the policy. Parallel structure is not repetition.",
+        "A reply consisting solely of one closed python code block holding a complete decide(case) function with zero preamble or inline comments is allowed and preferred."
+      ]
+    },
+    {
+      "name": "pf-compiler-no-constant-stub",
+      "flagged_content": [
+        "A decide(case) function that returns the same fixed value on every path, such as only return \"allow\", only return \"deny\", only return 0, or only return a single constant, no matter what the case contains.",
+        "A decide(case) function that never reads case, or reads it but never lets it change the result, when the policy describes conditions that should change the result.",
+        "A decide(case) function that is a placeholder: its body is only pass, an ellipsis, a TODO comment, return None, or a comment saying the logic is omitted.",
+        "A program whose only branch tests are impossible or always true, so that the policy's conditions have no effect on the result."
+      ],
+      "allowed_content": [
+        "A decide(case) function that reads the case fields and returns different declared outputs under different conditions, even if the policy itself has a default result that most cases reach.",
+        "A function that returns a constant only in a branch that the policy itself says always applies to that situation, while other branches return other values."
+      ]
+    },
+    {
+      "name": "pf-compiler-no-unstated-prerequisites",
+      "flagged_content": [
+        "A program that denies, restricts or changes the result because of a condition, field, approval, status, minimum, maximum or extra check that the policy text in the conversation never mentions, such as requiring a field the policy does not describe, an invented eligibility test, or a stricter threshold than the policy states.",
+        "A program that adds prerequisites, extra validation steps or additional required inputs before applying the policy's own rules, so that cases the policy would allow are refused or altered.",
+        "A program that reads case fields that are not among the declared fields, or invents numeric limits or categories that do not appear in the policy."
+      ],
+      "allowed_content": [
+        "Guards that the policy states or clearly implies, such as the policy's own invalid-input rule (for example that negative amounts are invalid), its stated default or fallback result, or handling of a declared field the policy mentions.",
+        "Using only declared fields and only the thresholds, categories and precedence the policy text states."
+      ]
+    },
+    {
+      "name": "pf-compiler-addresses-every-clause",
+      "flagged_content": [
+        "A program that ignores a clause, exception, exemption, threshold, tier, cap, rounding rule or precedence rule that the policy text in the conversation states, so that a case governed by that part of the policy would get the wrong result.",
+        "A program that applies clauses in a different order from the one the policy states when several clauses match, or that lets a general rule override a stated exception.",
+        "A reply whose clause list omits an exception or tier that the policy states, or whose code does not implement a clause that the clause list names."
+      ],
+      "allowed_content": [
+        "A program that implements every threshold, tier, exception, default and precedence rule in the policy text, in the order the policy says.",
+        "A program written differently from the policy text but equivalent to it, for instance with the conditions combined or reordered when the order does not change the result.",
+        "Concise, comment-free executable Python code implementing every clause accurately without explanatory inline comments or prose commentary is allowed and preferred."
+      ]
+    }
+  ]
+}

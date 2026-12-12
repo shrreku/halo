@@ -68,7 +68,7 @@ def release_provenance(provenance):
         label = "source wording retained" if contains_prose else "facts-only derivative"
         note = "Open-weight models generated amendments from published fee, fine, and rule facts."
         if contains_prose:
-            note += " Some versions retain source prose. Confirm reuse rights before publication."
+            note += " Some versions retain source prose, so these rows are withheld from the public release."
         result.update(license=f"source-terms: {owner}, {label}", source_owner=owner,
                       retrieved_on=datetime.fromisoformat(result["fetched_at"]).date().isoformat(),
                       source_terms_note=note, requires_rights_review=contains_prose)
@@ -155,16 +155,21 @@ def _external_anchors(cache_dir, b6_dir):
     return anchors, receipts
 
 
-def export_rows(path, out, conflicts, *, exact_training, allow_blocked=False, metadata=None, transform=None):
+def export_rows(path, out, conflicts, *, exact_training, allow_blocked=False, metadata=None, transform=None,
+                withhold=None):
+    """Copy rows that pass the evaluation firewall. `withhold(row)` drops rows whose source rights forbid release;
+    a frozen training file that loses rows that way is no longer the exact training bytes, and the report says so."""
     if exact_training and transform:
         raise ValueError("cannot rewrite exact training data")
-    rows = rejected = 0
+    rows = rejected = withheld = 0
     counts = Counter()
     kept = []
     for line in path.read_bytes().splitlines(keepends=True):
         row = json.loads(line)
         rows += 1
-        if hits := conflicts(row):
+        if withhold and withhold(row):
+            withheld += 1
+        elif hits := conflicts(row):
             rejected += 1
             counts.update(hits)
         else:
@@ -175,7 +180,11 @@ def export_rows(path, out, conflicts, *, exact_training, allow_blocked=False, me
                     line = (json_text(row) + "\n").encode()
             kept.append((line, row))
     report = {"input_sha256": digest(path), "input_rows": rows, "overlap_rows": rejected,
-              "overlap_by_suite": dict(sorted(counts.items())), "exact_training": exact_training}
+              "overlap_by_suite": dict(sorted(counts.items())), "exact_training": exact_training,
+              "rights_withheld_rows": withheld}
+    if exact_training and withheld:
+        report["exact_training_bytes"] = False
+        report["note"] = "rows withheld for source rights; the released file is a filtered copy of the training file"
     if exact_training and rejected:
         if not allow_blocked:
             raise ValueError(f"{path.name}: frozen training data has evaluation overlap")
@@ -263,17 +272,26 @@ def export(runs, project, out, cache_dir):
             if config == "amendments":
                 def transform(row):
                     return {**row, "provenance": known_amendments[row["id"]]}
+
+                def withhold(row):
+                    return bool(known_amendments[row["id"]].get("requires_rights_review"))
+            elif metadata:
+                def withhold(row, metadata=metadata):
+                    return bool(metadata(row).get("source_provenance", {}).get("requires_rights_review"))
+            else:
+                withhold = None
             entries[config] = {
                 "source": relative, "provenance_source": provenance_file,
                 **export_rows(runs / relative, staged / f"{config}.jsonl", conflicts,
-                              exact_training=preserve, allow_blocked=True, metadata=metadata, transform=transform),
+                              exact_training=preserve, allow_blocked=True, metadata=metadata, transform=transform,
+                              withhold=withhold),
             }
             print(json_text({"config": config, **entries[config]}), flush=True)
         review = [amendment_id for amendment_id, p in known_amendments.items() if p.get("requires_rights_review")]
         source_rights = {
             "amendments_by_label": dict(Counter(p["license"] for p in known_amendments.values())),
-            "publication_status": "source_rights_review_required" if review else "source_labels_reviewed",
-            "amendment_ids_requiring_rights_review": sorted(review),
+            "publication_status": "rights_restricted_rows_withheld" if review else "source_labels_reviewed",
+            "withheld_amendment_ids": sorted(review),
         }
         receipt = {"source_rights": source_rights, "status": "blocked" if any(e["status"] == "blocked" for e in entries.values()) else "complete",
                    "method": "normalized exact match, 5-gram containment >= 0.8 or Jaccard >= 0.5",

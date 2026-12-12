@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import math
 import sys
@@ -16,20 +17,26 @@ from decimal import Decimal, InvalidOperation
 from functools import partial
 from pathlib import Path
 
-from policyforge.eval.backends import _offline_environment, load_local_backend
-from policyforge.eval.command import _replies
+from policyforge.eval.backends import (
+    LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, _offline_environment, add_max_new_tokens_argument, load_local_backend,
+)
+from policyforge.eval.command import _commit, _replies
 from policyforge.world.types import Amendment
 
 from .consensus import (DEFAULT_MODELS, FACTORY_VERSION, PROVIDERS, ApiLedger, BudgetLimit, OpenWeightChat, Rate,
                         append_jsonl, atomic_json, digest, journal_rows, model_list, model_parts,
                         run_jobs, synthesize)
 from .eu_4lang import build_eu_4lang
-from .policycompiler_eval import load_stage, score_policycompiler, stage_policycompiler
+from .policycompiler_eval import (
+    DATA_SHA, EXPOSED_POLICY_IDS, gold_program, load_stage, policycompiler_prompt, score_policycompiler,
+    stage_policycompiler,
+)
 from .sources import (ROOT, Firecrawl, FirewallError, RequestError, Source, check_firewall, fetch_ecfr,
                       fetch_ecfr_diff, fetch_eurlex, fetch_github, json_text, load_firewall, read_jsonl, request_bytes)
 from .surgical_repair import repair_group
 
 BENCHMARK = ROOT / "data/heldout/policycompiler"
+PINNED_BENCHMARK = ROOT / "fixtures/ext-eval/policycompiler"
 DEFAULT_RATES = {
     DEFAULT_MODELS[0]: Rate(Decimal("0.10"), Decimal("0.30")),
     DEFAULT_MODELS[1]: Rate(Decimal("0.15"), Decimal("0.60")),
@@ -387,36 +394,122 @@ def _repair(args) -> dict:
             "completed_groups": len(journal_rows(status)), "total_groups": len(jobs)}
 
 
-def _eval(args) -> dict:
-    if args.out.resolve() == args.benchmark.resolve():
-        raise ValueError("benchmark assets and outputs require separate directories")
-    data = load_stage(args.benchmark)
-    if args.gold:
-        from .policycompiler_eval import gold_program
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON keys in saved evaluation receipt")
+    return result
 
+
+def _load_policycompiler_replay(
+    path: Path, data: dict, expected: list[str], expected_metrics_sha: str,
+) -> tuple[dict[str, str], dict]:
+    source_raw = path.with_name("metrics.json").read_bytes()
+    source_sha = hashlib.sha256(source_raw).hexdigest()
+    if source_sha != expected_metrics_sha.lower():
+        raise ValueError("source metrics SHA-256 mismatch")
+    source = json.loads(source_raw, object_pairs_hook=_unique_json_object)
+    raw = path.read_bytes()
+    rows_sha = hashlib.sha256(raw).hexdigest()
+    if (not isinstance(source, dict) or source.get("fixture_sha256") != DATA_SHA
+            or source.get("policies_sha256") != rows_sha or not isinstance(source.get("commit"), str)
+            or not source["commit"]):
+        raise ValueError("saved replies must match the source metrics receipt and pinned fixture")
+
+    method = source.get("method")
+    if method not in ("gold_adapter_self_test", "local_checkpoint"):
+        raise ValueError("saved replies require a known source evaluation method")
+    if method == "local_checkpoint" and (not isinstance(source.get("model"), str) or not source["model"]):
+        raise ValueError("saved model replies require a source model identity")
+
+    prompt_hashes = {
+        policy["policy_index"]: hashlib.sha256(policycompiler_prompt(policy, data["ontology"]).encode()).hexdigest()
+        for policy in data["policies"]
+    }
+    replies = {}
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line, object_pairs_hook=_unique_json_object)
+        if (not isinstance(row, dict) or not isinstance(row.get("policy_id"), str)
+                or not isinstance(row.get("reply"), str) or row["policy_id"] in replies):
+            raise ValueError("saved replies require unique policy_id strings and reply strings")
+        policy_id = row["policy_id"]
+        if policy_id not in prompt_hashes or row.get("prompt_sha256") != prompt_hashes[policy_id]:
+            raise ValueError("saved reply does not match a pinned policy prompt")
+        replies[policy_id] = row["reply"]
+    full_gold = method == "gold_adapter_self_test" and source.get("excluded_policy_ids") == []
+    expected_ids = prompt_hashes.keys() if full_gold else expected
+    expected_exclusions = [] if full_gold else list(EXPOSED_POLICY_IDS)
+    if (set(replies) != set(expected_ids) or source.get("policy_count") != len(replies)
+            or source.get("excluded_policy_ids") != expected_exclusions):
+        raise ValueError(f"saved replies must match the {method} policy population and exclusions")
+
+    identity_fields = (
+        "model", "resolved_model_path", "adapter", "adapter_sha256", "generation", "template_sha256",
+        "template_compat_sha256", "template_verification", "rendered_sha256", "tokenizer_file_sha256",
+    )
+    provenance = {
+        "method": method,
+        "replay": {
+            "source_commit": source["commit"],
+            "metrics_sha256": source_sha,
+            "replies_sha256": rows_sha,
+        },
+    }
+    if method == "local_checkpoint":
+        provenance.update({key: source[key] for key in identity_fields if key in source})
+    return replies, provenance
+
+
+def _eval(args) -> dict:
+    artifacts = ("policies.jsonl", "predictions.jsonl", "metrics.json")
+    if any((args.out / name).exists() for name in artifacts):
+        raise ValueError("--out already contains evaluation artifacts")
+    benchmark = load_stage(args.benchmark)
+    excluded = () if args.gold else EXPOSED_POLICY_IDS
+    data = {**benchmark, "policies": [p for p in benchmark["policies"] if p["policy_index"] not in excluded]}
+    expected = [policy["policy_index"] for policy in data["policies"]]
+    config = {"fixture_sha256": DATA_SHA, "commit": _commit(), "excluded_policy_ids": list(excluded)}
+    if args.gold:
         def generate(_):
             return ("\n```python\n" + gold_program(policy) + "\n```" for policy in data["policies"])
+
+        config["method"] = "gold_adapter_self_test"
     elif args.replies:
-        replies = read_jsonl(args.replies)
-        expected = [item["policy_index"] for item in data["policies"]]
-        if [row["policy_id"] for row in replies] != expected:
-            raise ValueError("saved policy replies must match the pinned policy IDs in order")
+        replies, provenance = _load_policycompiler_replay(
+            args.replies, benchmark, expected, args.expect_source_metrics_sha256,
+        )
 
         def generate(_):
-            return (row["reply"] for row in replies)
+            return (replies[policy_id] for policy_id in expected)
+
+        config.update(provenance)
     else:
         _offline_environment()
-        backend = load_local_backend(args.model, args.adapter, args.engine)
-        generate = partial(_replies, backend)
-    metrics, predictions = score_policycompiler(data, generate)
-    if args.gold:
-        metrics["method"] = "gold_adapter_self_test"
-    elif args.replies:
-        metrics["method"] = "saved_model_replies"
-        metrics["replies_sha256"] = digest(replies)
-    else:
-        metrics["method"] = "local_checkpoint"
-        metrics["model"] = args.model
+        max_new_tokens = getattr(args, "max_new_tokens", LOCAL_MAX_NEW_TOKENS)
+        backend = load_local_backend(args.model, args.adapter, args.engine,
+                                     expect_template_sha=args.expect_template_sha, max_new_tokens=max_new_tokens)
+        batch_size = getattr(args, "batch_size", LOCAL_BATCH_SIZE)
+        generate = partial(_replies, backend, batch_size=batch_size)
+        config.update(method="local_checkpoint", model=args.model,
+                      resolved_model_path=getattr(backend, "model_path", None),
+                      adapter=str(args.adapter.resolve()) if args.adapter else None,
+                      generation={"engine": backend.engine, "do_sample": False,
+                                  "max_new_tokens": max_new_tokens, "batch_size": batch_size,
+                                  "enable_thinking": False}, **backend.template_fingerprint)
+        if args.adapter:
+            with (args.adapter / "adapter_model.safetensors").open("rb") as weights:
+                config["adapter_sha256"] = hashlib.file_digest(weights, "sha256").hexdigest()
+    policies = []
+    metrics, predictions = score_policycompiler(data, generate, policy_receipts=policies)
+    metrics.update(config)
+    if args.model:
+        metrics["generation"]["replies_at_token_limit"] = backend.replies_at_token_limit
+    policy_receipts = args.out / "policies.jsonl"
+    _write_jsonl(policy_receipts, policies)
+    with policy_receipts.open("rb") as stream:
+        metrics["policies_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     _write_jsonl(args.out / "predictions.jsonl", predictions)
     atomic_json(args.out / "metrics.json", metrics)
     return metrics
@@ -474,13 +567,19 @@ def main(argv=None) -> int:
     evaluate = commands.add_parser("eval-policycompiler")
     predictor = evaluate.add_mutually_exclusive_group(required=True)
     predictor.add_argument("--model", help="offline local checkpoint")
-    predictor.add_argument("--replies", type=Path, help="policy_id and reply JSONL from a frozen model")
+    predictor.add_argument("--replies", type=Path, help="policies.jsonl next to its source metrics.json")
     predictor.add_argument("--gold", action="store_true", help="verify the adapter against pinned annotations")
     evaluate.add_argument("--adapter", type=Path)
     evaluate.add_argument("--engine", choices=("transformers", "vllm"), default="transformers")
+    evaluate.add_argument("--expect-template-sha", help="template SHA-256 from the matched base run")
+    evaluate.add_argument("--expect-source-metrics-sha256",
+                          help="trusted source metrics SHA-256 recorded separately, required with --replies")
+    evaluate.add_argument("--batch-size", type=int, default=LOCAL_BATCH_SIZE, help="local prompts per batch (1..64)")
+    add_max_new_tokens_argument(evaluate)
     for command in (real, eu, repair, evaluate):
         command.add_argument("--out", type=Path, required=True)
-        command.add_argument("--benchmark", type=Path, default=BENCHMARK)
+        command.add_argument("--benchmark", type=Path,
+                             default=PINNED_BENCHMARK if command is evaluate else BENCHMARK)
     stage.add_argument("--out", type=Path, default=BENCHMARK)
     args = parser.parse_args(argv)
     if args.command == "probe-apis":
@@ -491,8 +590,17 @@ def main(argv=None) -> int:
     try:
         if getattr(args, "workers", 1) < 1:
             raise ValueError("concurrency must be positive")
-        if args.command == "eval-policycompiler" and args.adapter and not args.model:
-            raise ValueError("--adapter requires --model")
+        if args.command == "eval-policycompiler":
+            if args.replies and not args.expect_source_metrics_sha256:
+                raise ValueError("--replies requires --expect-source-metrics-sha256")
+            if args.expect_source_metrics_sha256 is not None and not args.replies:
+                raise ValueError("--expect-source-metrics-sha256 requires --replies")
+            if (args.adapter or args.expect_template_sha) and not args.model:
+                raise ValueError("--adapter and --expect-template-sha require --model")
+            if not 1 <= args.batch_size <= 64:
+                raise ValueError("--batch-size must be in [1, 64]")
+            if args.out.resolve().is_relative_to(args.benchmark.resolve()):
+                raise ValueError("benchmark assets and outputs require separate directories")
         with _locked(args.out):
             if args.command == "stage-policycompiler":
                 report = stage_policycompiler(args.out)

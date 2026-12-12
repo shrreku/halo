@@ -1,0 +1,37 @@
+# Wave 2 v5 Online DAPO / MaxRL Prompt Pool Spec (shared Glimmer + Ministral compiler prompt)
+#
+# Combines:
+#   1. DATA-V4 calibrated core RL prompts (2,541 difficulty-calibrated [0.1, 0.7] prompts)
+#   2. ops-handbooks-v2 balanced ALLOW/DENY US-PD handbooks (108 handbooks -> 216 prompts, 50.1% ALLOW,
+#      100% explicit optional & distractor fields)
+#   3. PF-RealWorld hard RL prompts (data-v3 hard + pre-DAPO [0.05, 0.85] screened pf-realworld)
+#
+# Every row is built through policyforge/rl/online_grpo.py (strict ONLINE_VERSION = rl-online-dapo-v2
+# with C1-verified changed/unchanged witness pairs), deduped by canonical key (<amendment_id>/<version>),
+# and verified against all 20 canonical evaluation firewall suites (including fresh-dec2026-w2).
+schema_version: policyforge-v5-online-rl-v1
+name: v5_online_rl
+track: glimmer
+seed: 303
+output_filename: rl_prompts_v5.jsonl
+manifest_filename: rl_manifest.json
+
+sources:
+  - name: data_v4_core
+    kind: data_v4_rl_core
+    path: runs/20261211-data-v4
+    use_generated_pairs: true
+
+  - name: ops_handbooks_v2
+    kind: ops_v2_rl
+    path: runs/20261211-ops-handbooks-v2-openrouter/07_final_bundle
+    use_generated_pairs: true
+
+  - name: pf_realworld_hard
+    kind: pf_realworld_rl
+    v3_release: runs/20261210-dataset-v3-release
+    realworld_release: runs/20261209-submit-prep-dataset-r3
+    legacy_prompts: runs/20261209-rl-online-data/prompts.jsonl
+    legacy_scores: runs/20261209-rl-online-curriculum/scores.jsonl
+    min_pass_rate: 0.05
+    max_pass_rate: 0.85

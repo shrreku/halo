@@ -1,0 +1,22 @@
+{
+  "airline": [
+    {"id": "fixture-air-1", "text": "3", "question": "How many points?", "label": "6", "statutes": "In this synthetic game, the facts field contains an integer. The score is twice that integer."},
+    {"id": "fixture-air-2", "text": "7", "question": "How many points?", "label": "14", "statutes": "In this synthetic game, the facts field contains an integer. The score is twice that integer."}
+  ],
+  "housing": [
+    {"id": "fixture-house-1", "state": "Arcadia", "question": "Is the tile blue?", "label": "yes", "statutes": "The tile is blue."},
+    {"id": "fixture-house-2", "state": "Arcadia", "question": "Is the tile blue?", "label": "no", "statutes": "The tile is red."}
+  ],
+  "sara_binary": [
+    {"id": "fixture-binary-1", "text": "bright", "question": "Is the light bright?", "label": "1", "statutes": "Output 1 when the facts field says bright and 0 otherwise."},
+    {"id": "fixture-binary-2", "text": "dim", "question": "Is the light bright?", "label": "0", "statutes": "Output 1 when the facts field says bright and 0 otherwise."}
+  ],
+  "sara_numeric": [
+    {"id": "fixture-numeric-1", "text": "28", "question": "How many points?", "label": "29", "statutes": "The facts field contains an integer. The score is that integer plus one."},
+    {"id": "fixture-numeric-2", "text": "60", "question": "How many points?", "label": "61", "statutes": "The facts field contains an integer. The score is that integer plus one."}
+  ],
+  "uscis-aao": [
+    {"id": "fixture-aao-1", "text": "A green chip.", "question": "Should the chip be accepted or dismissed?", "label": "Accepted", "statutes": "Accept green chips. Dismiss other chips."},
+    {"id": "fixture-aao-2", "text": "A red chip.", "question": "Should the chip be accepted or dismissed?", "label": "Dismissed", "statutes": "Accept green chips. Dismiss other chips."}
+  ]
+}

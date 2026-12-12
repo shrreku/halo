@@ -32,7 +32,9 @@ from policyforge.world.types import Amendment
 
 from .b1 import prepare_amendment, score_prepared, summarize
 from .b6 import DEFAULT_COUNTS, assess_reply, asset_dir, load_slices
-from .backends import LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, _offline_environment, load_local_backend
+from .backends import (
+    LOCAL_BATCH_SIZE, _offline_environment, add_max_new_tokens_argument, load_local_backend,
+)
 from .comparison import wilson_ci
 from .compile import PROMPT_MODES, compiler_prompt, extract_program
 from .screen_v2 import SCREEN_V2_ROOT, load_screen_v2
@@ -54,9 +56,9 @@ def _fresh_items(split: str, seed: int, allow_heldout: bool, count: int):
         yield prepare_amendment(scenario.amendment(), stability_cases)
 
 
-def _replies(backend, prompts: list[str]):
-    for start in range(0, len(prompts), LOCAL_BATCH_SIZE):
-        batch = prompts[start:start + LOCAL_BATCH_SIZE]
+def _replies(backend, prompts: list[str], batch_size: int = LOCAL_BATCH_SIZE):
+    for start in range(0, len(prompts), batch_size):
+        batch = prompts[start:start + batch_size]
         generated = backend.generate(batch)
         if len(generated) != len(batch) or any(not isinstance(reply, str) for reply in generated):
             raise ValueError("local backend returned an invalid batch")
@@ -64,7 +66,11 @@ def _replies(backend, prompts: list[str]):
 
 
 def _adjudicated_items(path: Path, *, allow_heldout: bool = False):
-    allowed_splits = ("dev", "screen", "heldout") if allow_heldout else ("dev", "screen")
+    allowed_splits = (
+        ("dev", "screen", "train_dev_probe", "heldout")
+        if allow_heldout
+        else ("dev", "screen", "train_dev_probe")
+    )
     seen = set()
     with path.open(encoding="utf-8") as source:
         for index, line in enumerate(source, 1):
@@ -86,14 +92,15 @@ def _adjudicated_items(path: Path, *, allow_heldout: bool = False):
         raise ValueError(f"{path}: no adjudicated amendments")
 
 
-def _score_amendments(backend, prepared: list, seed: int, benchmark: str, output, prompt_mode: str) -> dict:
+def _score_amendments(backend, prepared: list, seed: int, benchmark: str, output, prompt_mode: str,
+                      batch_size: int = LOCAL_BATCH_SIZE) -> dict:
     rows = []
-    amendments_per_batch = LOCAL_BATCH_SIZE // len(VERSIONS)
+    amendments_per_batch = batch_size // len(VERSIONS)
     for start in range(0, len(prepared), amendments_per_batch):
         batch = prepared[start:start + amendments_per_batch]
         prompts = [compiler_prompt(getattr(item.amendment, version).compiler_view(), prompt_mode)
                    for item in batch for version in VERSIONS]
-        replies = iter(_replies(backend, prompts))
+        replies = iter(_replies(backend, prompts, batch_size))
         for item in batch:
             versions = {version: next(replies) for version in VERSIONS}
             programs = {version: extract_program(reply) for version, reply in versions.items()}
@@ -133,6 +140,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-heldout", action="store_true", help="explicitly enable final-split generation")
     parser.add_argument("--assets", type=Path, help="staged B6 directory for this split")
     parser.add_argument("--engine", choices=("transformers", "vllm"), default="transformers")
+    parser.add_argument("--no-prefix-caching", action="store_true", help="disable prefix caching in vLLM")
+    parser.add_argument("--batch-size", type=int, default=LOCAL_BATCH_SIZE, help="local prompts per batch")
+    add_max_new_tokens_argument(parser)
     parser.add_argument("--prompt-mode", choices=PROMPT_MODES, default="zero_shot",
                         help="B1 compiler prompt with or without a synthetic worked example")
     parser.add_argument("--amendments", type=int, default=AMENDMENTS_PER_SEED,
@@ -156,6 +166,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.amendments <= 0 or args.amendments % AMENDMENT_BLOCK_SIZE:
         parser.error("--amendments must be a positive multiple of 24")
+    if not len(VERSIONS) <= args.batch_size <= 64 or args.batch_size % len(VERSIONS):
+        parser.error("--batch-size must be an even number from 2 to 64")
     if args.adjudicated and args.split != "dev":
         parser.error("--adjudicated is dev only")
     if args.rewritten_dev and args.split != "dev":
@@ -164,7 +176,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--rewritten-dev-only requires --rewritten-dev and excludes --adjudicated")
     if args.screen_only and (not args.adjudicated or args.rewritten_dev or args.split != "dev"):
         parser.error("--screen-only requires dev --adjudicated and excludes --rewritten-dev")
-    if (args.screen_v2 or args.screen_v2_only) and args.split != "dev":
+    if args.no_prefix_caching and args.engine != "vllm":
+        parser.error("--no-prefix-caching requires vLLM")
+    if (args.screen_v2 and args.split == "final") or (args.screen_v2_only and args.split != "dev"):
         parser.error("--screen-v2 is dev only")
     if args.screen_v2_only and (args.adjudicated or args.rewritten_dev):
         parser.error("--screen-v2-only excludes --adjudicated and --rewritten-dev")
@@ -174,7 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--b6-only excludes B1 slice flags and --skip-b6")
     if args.b6_slice and not args.b6_only:
         parser.error("--b6-slice requires --b6-only")
-    if args.b6_offset and (not args.b6_slice or args.b6_offset < 0 or args.b6_offset % LOCAL_BATCH_SIZE):
+    if args.b6_offset and (not args.b6_slice or args.b6_offset < 0 or args.b6_offset % args.batch_size):
         parser.error("--b6-offset requires a complete batch in the selected slice")
     if args.expect_template_sha and not re.fullmatch(r"[0-9a-fA-F]{64}", args.expect_template_sha):
         parser.error("--expect-template-sha must be a SHA-256 hex digest")
@@ -204,7 +218,9 @@ def main(argv: list[str] | None = None) -> int:
         rewritten_dev = list(_adjudicated_items(args.rewritten_dev)) if args.rewritten_dev else []
         screen_v2, screen_sha = (load_screen_v2(SCREEN_V2_ROOT)
                                  if args.screen_v2 or args.screen_v2_only else ([], None))
-        backend = load_local_backend(args.model, args.adapter, args.engine,
+        backend_options = {"enable_prefix_caching": False} if args.no_prefix_caching else {}
+        backend = load_local_backend(args.model, args.adapter, args.engine, **backend_options,
+                                     max_new_tokens=args.max_new_tokens,
                                      expect_template_sha=args.expect_template_sha and args.expect_template_sha.lower())
         adapter = args.adapter.resolve() if args.adapter else None
         adapter_sha = None
@@ -223,12 +239,12 @@ def main(argv: list[str] | None = None) -> int:
         for name, items in policy_slices.items():
             if items:
                 before = backend.replies_at_token_limit
-                b1[name] = _score_amendments(backend, items, args.seed, name, output, args.prompt_mode)
+                b1[name] = _score_amendments(backend, items, args.seed, name, output, args.prompt_mode, args.batch_size)
                 capped[name] = backend.replies_at_token_limit - before
                 print(f"{name}: {len(items)} amendments, {capped[name]} capped replies", flush=True)
         for name, items in ({} if args.skip_b6 else slices).items():
             before = backend.replies_at_token_limit
-            replies = _replies(backend, [item["prompt"] for item in items])
+            replies = _replies(backend, [item["prompt"] for item in items], args.batch_size)
             correct = parse_failures = 0
             for item, reply in zip(items, replies, strict=True):
                 passed, parsed = assess_reply(name, item, reply)
@@ -255,8 +271,8 @@ def main(argv: list[str] | None = None) -> int:
         "adapter": str(adapter) if adapter else None,
         "adapter_sha256": adapter_sha,
         **backend.template_fingerprint,
-        "generation": {"engine": backend.engine, "do_sample": False, "max_new_tokens": LOCAL_MAX_NEW_TOKENS,
-                       "batch_size": LOCAL_BATCH_SIZE, "enable_thinking": False, "prompt_mode": args.prompt_mode,
+        "generation": {"engine": backend.engine, "do_sample": False, "max_new_tokens": args.max_new_tokens,
+                       "batch_size": args.batch_size, "enable_thinking": False, "prompt_mode": args.prompt_mode,
                        "replies_at_token_limit": backend.replies_at_token_limit},
         "replies_at_token_limit_by_slice": capped,
         "commit": _commit(),
@@ -269,6 +285,8 @@ def main(argv: list[str] | None = None) -> int:
     }
     if args.b6_slice:
         metrics.update(b6_slice=args.b6_slice, b6_offset=args.b6_offset)
+    if args.no_prefix_caching:
+        metrics["generation"]["enable_prefix_caching"] = False
     with (args.out / "metrics.json").open("x", encoding="utf-8") as output:
         json.dump(metrics, output, indent=2, allow_nan=False)
         output.write("\n")

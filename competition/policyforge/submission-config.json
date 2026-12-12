@@ -1,0 +1,19 @@
+{
+  "track": "ft-inkling",
+  "base": {
+    "repo": "thinkingmachines/Inkling-2-Mini",
+    "revision": "5703cc202c340ac1bfcaa761345d5fd4cfc1d21c"
+  },
+  "adapter": {
+    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public Inkling-2-Mini clean adapter Hub repo",
+    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char adapter revision",
+    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] adapter_model.safetensors SHA-256"
+  },
+  "training": {
+    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld Inkling-E1 clean Hub dataset ID",
+    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
+    "file": "inkling_e1_sft_clean.jsonl",
+    "sha256": "3ef4ee09645c0da558bb016f641aee645902caf77719445387f5aba5742bddab"
+  },
+  "template_sha256": "3ebdee4c866565562eebce76c30b5330e9d14e38698d1e1339924c13b6ba6486"
+}

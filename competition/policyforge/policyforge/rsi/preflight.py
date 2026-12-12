@@ -330,15 +330,25 @@ def _content_text(content: Any) -> str:
     return ""
 
 
+def _turn_payload_text(turn: Mapping[str, Any]) -> str:
+    text = _content_text(turn.get("content"))
+    if text.strip():
+        return text
+    calls = turn.get("tool_calls")
+    if isinstance(calls, Sequence) and not isinstance(calls, (str, bytes, bytearray)) and calls:
+        return json.dumps(list(calls), sort_keys=True, ensure_ascii=False)
+    return text
+
+
 def _completion_text(value: Any) -> str:
     """Text of a pair side: a plain string, or the assistant turn(s) of a chat-message list."""
     if isinstance(value, str):
         return value
     if isinstance(value, Mapping):
-        return _content_text(value.get("content"))
+        return _turn_payload_text(value)
     if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
         turns = [
-            _content_text(m.get("content"))
+            _turn_payload_text(m)
             for m in value
             if isinstance(m, Mapping) and str(m.get("role") or "").strip().lower() == "assistant"
         ]

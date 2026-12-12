@@ -6,8 +6,7 @@
 model_name_or_path: google/gemma-4-E4B-it
 attn_implementation: sdpa
 text_only_model: false
-chat_template: competition/policyforge/recipes/gemma4-chat-template-pinned.jinja
-force_chat_template: true
+# Gemma-4 E4B keeps its own native hub chat template (0a2c8073); NEVER override with the 26B/31B template.
 
 bf16: true
 use_liger_kernel: true

@@ -81,6 +81,40 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _weights_sha256(model_ref: str | None) -> str | None:
+    if not model_ref:
+        return None
+    p = Path(model_ref)
+    if not p.is_dir():
+        return None
+    for candidate in ("merge_manifest.json", "model.safetensors.index.json"):
+        fp = p / candidate
+        if fp.is_file():
+            return _file_sha256(fp)
+    shards = sorted(p.glob("*.safetensors"))
+    if len(shards) == 1:
+        return _file_sha256(shards[0])
+    if shards:
+        # Hash shard filenames + sizes + safetensors header bytes (fast, deterministic for multi-GB models).
+        h = hashlib.sha256()
+        for shard in shards:
+            size = shard.stat().st_size
+            with shard.open("rb") as fh:
+                prefix = fh.read(65536)
+            h.update(f"{shard.name}:{size}:".encode("utf-8"))
+            h.update(hashlib.sha256(prefix).digest())
+        return h.hexdigest()
+    return None
+
+
 def _commit() -> str | None:
     try:
         return subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
@@ -96,6 +130,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     backend.add_argument("--fixture", choices=FIXTURES, help="CPU test backend; never a reportable result")
     parser.add_argument("--adapter", type=Path, help="Staged LoRA adapter (Tuned); omit for Base")
     parser.add_argument("--engine", choices=("transformers", "vllm"), default="transformers")
+    parser.add_argument("--no-prefix-caching", dest="no_prefix_caching", action="store_true", default=True,
+                        help="Disable vLLM prefix caching (default: True, matching submission_eval.py)")
+    parser.add_argument("--enable-prefix-caching", dest="no_prefix_caching", action="store_false",
+                        help="Explicitly allow vLLM prefix caching (not recommended for judged runs)")
     parser.add_argument("--expect-template-sha", help="Required chat-template SHA-256 (exact or rendered)")
     add_max_new_tokens_argument(parser)
     parser.add_argument("--batch-size", type=int, default=LOCAL_BATCH_SIZE)
@@ -150,8 +188,9 @@ def _backend(args, suites):
         return FixtureBackend(args.fixture, replies)
     from policyforge.eval.backends import load_local_backend
 
+    kwargs = {"enable_prefix_caching": not args.no_prefix_caching} if args.engine == "vllm" else {}
     return load_local_backend(args.model, args.adapter, args.engine, expect_template_sha=args.expect_template_sha,
-                              max_new_tokens=args.max_new_tokens)
+                              max_new_tokens=args.max_new_tokens, **kwargs)
 
 
 def _generate(backend, prompts: list[str], batch_size: int, seed: int) -> list[str]:
@@ -266,6 +305,13 @@ def _template_sha(config: dict) -> str | None:
     return None
 
 
+def _rendered_sha(config: dict) -> str | None:
+    fp = config.get("template_fingerprint")
+    if isinstance(fp, dict):
+        return fp.get("rendered_sha256")
+    return None
+
+
 def compare(
     tuned: list[dict],
     base: list[dict],
@@ -279,7 +325,7 @@ def compare(
         raise SystemExit("--compare-base run used a different sealed suite")
     if tuned_config is not None:
         base_cfg = base_metrics.get("config") or {}
-        for field in ("engine", "compiler_prompt_mode", "max_new_tokens"):
+        for field in ("engine", "compiler_prompt_mode", "max_new_tokens", "batch_size", "enable_prefix_caching"):
             if tuned_config.get(field) != base_cfg.get(field):
                 raise SystemExit(
                     f"--compare-base config mismatch on {field!r}: "
@@ -289,6 +335,11 @@ def compare(
         if t_sha != b_sha:
             raise SystemExit(
                 f"--compare-base config mismatch on template_sha256: tuned={t_sha!r} vs base={b_sha!r}"
+            )
+        t_rsha, b_rsha = _rendered_sha(tuned_config), _rendered_sha(base_cfg)
+        if t_rsha != b_rsha:
+            raise SystemExit(
+                f"--compare-base config mismatch on rendered_sha256: tuned={t_rsha!r} vs base={b_rsha!r}"
             )
     base_by = {(row["seed"], row["id"]): row for row in base}
     tuned_by = {(row["seed"], row["id"]): row for row in tuned}
@@ -355,14 +406,23 @@ def main(argv=None) -> int:
     pooled = _block(results, args.bootstrap_draws)
     seed_primary = [per_seed[str(seed)]["macro_b1_by_stratum"] for seed in args.seed_list]
     pooled["seed_mean_macro_b1_by_stratum"] = sum(seed_primary) / len(seed_primary)
+    adapter_sha = None
+    if args.adapter:
+        adapter_weights = args.adapter / "adapter_model.safetensors"
+        if adapter_weights.is_file():
+            adapter_sha = _file_sha256(adapter_weights)
+    model_ref = getattr(backend, "model_path", None)
     metrics = {
         "suite": fb.SUITE, "generator_version": fb.GENERATOR_VERSION, "suite_seal": seal,
         "primary_endpoint": "pooled macro_b1_by_stratum over the listed seeds (equal stratum weights)",
         "primary_endpoint_valid": (not args.fixture and not args.max_families
                                    and sorted(args.seed_list) == list(fb.DEFAULT_SEEDS)),
         "config": {
-            "model": getattr(backend, "model_path", None), "adapter": str(args.adapter) if args.adapter else None,
+            "model": model_ref, "adapter": str(args.adapter) if args.adapter else None,
+            "adapter_sha256": adapter_sha,
+            "weights_sha256": _weights_sha256(model_ref if isinstance(model_ref, str) else None),
             "engine": getattr(backend, "engine", args.engine), "fixture": args.fixture,
+            "enable_prefix_caching": not args.no_prefix_caching,
             "template_fingerprint": getattr(backend, "template_fingerprint", None),
             "max_new_tokens": args.max_new_tokens, "batch_size": args.batch_size, "seeds": args.seed_list,
             "prompt_mode": args.prompt_mode, "compiler_prompt_mode": PROMPT_MODES[args.prompt_mode],

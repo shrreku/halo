@@ -93,6 +93,16 @@ def _validate_promotion_fields(
             )
 
 
+_B6_SLICE_NAME_RE = re.compile(r"^b6[_-](ifeval|gsm8k|mmlu[_-]pro)$")
+
+
+def _canonical_b6_slice(name: str) -> str | None:
+    m = _B6_SLICE_NAME_RE.fullmatch(name.strip().lower())
+    if not m:
+        return None
+    return m.group(1).replace("-", "_")
+
+
 def extract_receipt_metrics(receipt_path: Path) -> dict[str, Any]:
     """Extract verified scalar metrics from a submission_eval summary.json or standalone suite metrics.json."""
     raw = json.loads(receipt_path.read_text(encoding="utf-8"))
@@ -106,10 +116,23 @@ def extract_receipt_metrics(receipt_path: Path) -> dict[str, Any]:
             out["dev_b1"] = float(fresh["dev"]["mean_b1"])
         if isinstance(fresh.get("dev-hard"), dict) and fresh["dev-hard"].get("mean_b1") is not None:
             out["dev_hard_b1"] = float(fresh["dev-hard"]["mean_b1"])
+    elif isinstance(raw.get("b1"), (int, float)) and not isinstance(raw.get("b1"), bool):
+        split = raw.get("split")
+        if split == "dev":
+            out["dev_b1"] = float(raw["b1"])
+        elif split == "dev-hard":
+            out["dev_hard_b1"] = float(raw["b1"])
+
     if isinstance(raw.get("screen_v2"), dict) and raw["screen_v2"].get("b1") is not None:
         out["screen_v2_b1"] = float(raw["screen_v2"]["b1"])
+    elif isinstance(raw.get("b1_screen_v2"), dict) and raw["b1_screen_v2"].get("b1") is not None:
+        out["screen_v2_b1"] = float(raw["b1_screen_v2"]["b1"])
+
     if isinstance(raw.get("real_statutes"), dict) and raw["real_statutes"].get("b1") is not None:
         out["real_statutes_b1"] = float(raw["real_statutes"]["b1"])
+    elif isinstance(raw.get("b1_adjudicated"), dict) and raw["b1_adjudicated"].get("b1") is not None:
+        out["real_statutes_b1"] = float(raw["b1_adjudicated"]["b1"])
+
     if isinstance(raw.get("fresh_ecfr"), dict) and raw["fresh_ecfr"].get("b1") is not None:
         out["fresh_ecfr_b1"] = float(raw["fresh_ecfr"]["b1"])
 
@@ -121,7 +144,7 @@ def extract_receipt_metrics(receipt_path: Path) -> dict[str, Any]:
             out["policycompiler_bal_acc"] = float(pc["balanced_accuracy"])
         if "default_deny_alert" in pc:
             out["policycompiler_default_deny_alert"] = bool(pc["default_deny_alert"])
-    elif raw.get("split") == "heldout" and "allow_recall" in raw and raw.get("accuracy") is not None:
+    elif raw.get("split") == "heldout" and ("allow_recall" in raw or "gold_allow" in raw) and raw.get("accuracy") is not None:
         out["policycompiler_acc"] = float(raw["accuracy"])
         if raw.get("balanced_accuracy") is not None:
             out["policycompiler_bal_acc"] = float(raw["balanced_accuracy"])
@@ -148,13 +171,15 @@ def extract_receipt_metrics(receipt_path: Path) -> dict[str, Any]:
 
     b6 = raw.get("b6")
     if isinstance(b6, dict):
-        accs = [
-            float(val["accuracy"])
-            for val in b6.values()
-            if isinstance(val, dict) and val.get("accuracy") is not None
-        ]
-        if accs:
-            out["b6_mean"] = sum(accs) / len(accs)
+        slice_accs: dict[str, float] = {}
+        for slice_name, val in sorted(b6.items()):
+            if isinstance(val, dict) and val.get("accuracy") is not None:
+                acc = float(val["accuracy"])
+                norm_slice = str(slice_name).strip().lower().replace("-", "_")
+                slice_accs[norm_slice] = acc
+                out[f"b6_{norm_slice}"] = acc
+        if slice_accs:
+            out["b6_mean"] = sum(slice_accs.values()) / len(slice_accs)
 
     return out
 
@@ -414,7 +439,10 @@ def verify_registry(registry_path: Path) -> dict[str, Any]:
                     f"recorded {ref['sha256']}, disk {actual_sha}"
                 )
             disk_metrics = extract_receipt_metrics(path)
-            if disk_metrics != ref.get("metrics"):
+            recorded_metrics = ref.get("metrics") or {}
+            if not isinstance(recorded_metrics, dict) or any(
+                k not in disk_metrics or disk_metrics[k] != v for k, v in recorded_metrics.items()
+            ):
                 raise ValueError(f"{cid}: eval receipt metrics mismatch for {rname!r} ({path})")
             receipts_checked += 1
     return {
@@ -426,11 +454,76 @@ def verify_registry(registry_path: Path) -> dict[str, Any]:
     }
 
 
+_MULTI_SEED_MEAN_KEYS: tuple[str, ...] = (
+    "dev_b1",
+    "dev_hard_b1",
+    "screen_v2_b1",
+    "real_statutes_b1",
+    "fresh_ecfr_b1",
+)
+_SUMMARY_RECEIPT_NAMES: frozenset[str] = frozenset({"summary", "scoreboard", "scoreboard_receipt"})
+
+
 def _merged_metrics(record: CandidateRecord) -> dict[str, Any]:
+    """Merge receipt metrics deterministically without alphabetical B6 overwrite or single-seed clobbering."""
     merged: dict[str, Any] = {}
+    b6_slices: dict[str, float] = {}
+    combined_b6_mean: float | None = None
+    summary_scalars: dict[str, float] = {}
+    per_receipt_scalars: dict[str, list[float]] = {k: [] for k in _MULTI_SEED_MEAN_KEYS}
+
     for name in sorted(record.eval_receipts):
         ref = record.eval_receipts[name]
-        merged.update(ref.get("metrics") or {})
+        metrics = ref.get("metrics") or {}
+        if not isinstance(metrics, dict):
+            continue
+
+        slice_from_name = _canonical_b6_slice(name)
+        explicit_slices = {
+            k.removeprefix("b6_"): float(v)
+            for k, v in metrics.items()
+            if k in ("b6_ifeval", "b6_gsm8k", "b6_mmlu_pro") and v is not None
+        }
+        if explicit_slices:
+            b6_slices.update(explicit_slices)
+            if len(explicit_slices) >= 2 and metrics.get("b6_mean") is not None:
+                combined_b6_mean = float(metrics["b6_mean"])
+        elif slice_from_name is not None and metrics.get("b6_mean") is not None:
+            # Backward compatibility for legacy single-slice receipts storing only b6_mean under b6_<slice>.
+            b6_slices[slice_from_name] = float(metrics["b6_mean"])
+        elif metrics.get("b6_mean") is not None:
+            combined_b6_mean = float(metrics["b6_mean"])
+
+        is_summary = name.strip().lower() in _SUMMARY_RECEIPT_NAMES
+        for k, v in metrics.items():
+            if k == "b6_mean" or k in ("b6_ifeval", "b6_gsm8k", "b6_mmlu_pro"):
+                continue
+            if k in per_receipt_scalars and v is not None:
+                val = float(v)
+                if is_summary:
+                    summary_scalars[k] = val
+                else:
+                    per_receipt_scalars[k].append(val)
+            else:
+                merged[k] = v
+
+    for k in _MULTI_SEED_MEAN_KEYS:
+        if k in summary_scalars:
+            merged[k] = summary_scalars[k]
+        elif per_receipt_scalars[k]:
+            merged[k] = sum(per_receipt_scalars[k]) / len(per_receipt_scalars[k])
+
+    for sname, sval in sorted(b6_slices.items()):
+        merged[f"b6_{sname}"] = sval
+    if b6_slices:
+        # Prefer full 3-slice macro average across slices over any single-slice overwrite.
+        if len(b6_slices) >= 3 or combined_b6_mean is None:
+            merged["b6_mean"] = sum(b6_slices.values()) / len(b6_slices)
+        else:
+            merged["b6_mean"] = combined_b6_mean
+    elif combined_b6_mean is not None:
+        merged["b6_mean"] = combined_b6_mean
+
     return merged
 
 

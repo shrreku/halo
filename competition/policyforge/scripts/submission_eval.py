@@ -290,7 +290,7 @@ def bundle_evaluator(config_path, root):
             shutil.copytree(ROOT / directory, staged / directory, ignore=shutil.ignore_patterns("__pycache__"))
         scripts = staged / "scripts"
         scripts.mkdir()
-        for script_name in ("submission_eval.py", "eval_deonticbench.py", "eval_tool_use.py"):
+        for script_name in ("submission_eval.py", "eval_deonticbench.py", "eval_tool_use.py", "eval_fresh_blind.py"):
             src = ROOT / "scripts" / script_name
             if src.is_file():
                 shutil.copyfile(src, scripts / script_name)

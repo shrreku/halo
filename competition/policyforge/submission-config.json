@@ -1,0 +1,19 @@
+{
+  "track": "ft-nemotron",
+  "base": {
+    "repo": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+    "revision": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
+  },
+  "adapter": {
+    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public Nemotron-3.5-Lightning clean adapter Hub repo",
+    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char adapter revision",
+    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] adapter_model.safetensors SHA-256"
+  },
+  "training": {
+    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld Nemotron-E1 clean Hub dataset ID",
+    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
+    "file": "nemotron_e1_sft_clean.jsonl",
+    "sha256": "3ef4ee09645c0da558bb016f641aee645902caf77719445387f5aba5742bddab"
+  },
+  "template_sha256": "d21c04320331e2113d8def4eca9ffc5a19c4fa35373a423b03fdb61cb70dfba0"
+}

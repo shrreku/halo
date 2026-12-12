@@ -44,10 +44,12 @@ if str(ROOT) not in sys.path:
 
 from policyforge.eval import fresh_blind_v3 as fb  # noqa: E402
 from policyforge.eval.b1 import score_prepared, summarize  # noqa: E402
-from policyforge.eval.backends import LOCAL_BATCH_SIZE, add_max_new_tokens_argument  # noqa: E402
+from policyforge.eval.backends import LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, add_max_new_tokens_argument  # noqa: E402
 from policyforge.eval.compile import extract_program  # noqa: E402
 
 PROMPT_MODES = {"standard": "zero_shot", "zero_shot": "zero_shot", "one_shot": "one_shot"}
+STANDARD_COMPILER_PROMPT_MODE = "zero_shot"
+STANDARD_MAX_NEW_TOKENS = LOCAL_MAX_NEW_TOKENS
 FIXTURES = ("gold", "old_only", "invalid", "mixed")
 
 
@@ -113,6 +115,81 @@ def _weights_sha256(model_ref: str | None) -> str | None:
             h.update(hashlib.sha256(prefix).digest())
         return h.hexdigest()
     return None
+
+
+def _base_weights_sha256(model_ref: str | None, *, adapter: Path | None = None) -> str | None:
+    """Return the underlying Base model weight fingerprint for pairing checks.
+
+    - With `--adapter`, `--model` IS the Base checkpoint, so this equals `_weights_sha256(model_ref)`.
+    - Without `--adapter` on a merged checkpoint directory containing `merge_manifest.json`, returns
+      `base_weights_sha256` from the manifest when present (never conflating merged weights with Base).
+    - Without `--adapter` on a Base checkpoint directory, equals `_weights_sha256(model_ref)`.
+    """
+    if not model_ref:
+        return None
+    p = Path(model_ref)
+    if not p.is_dir():
+        return None
+    if adapter is not None:
+        return _weights_sha256(model_ref)
+    merge_manifest = p / "merge_manifest.json"
+    if merge_manifest.is_file():
+        try:
+            data = json.loads(merge_manifest.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        val = data.get("base_weights_sha256")
+        return val if isinstance(val, str) and val.strip() else None
+    return _weights_sha256(model_ref)
+
+
+def primary_endpoint_invalid_reasons(
+    *,
+    fixture: str | None,
+    max_families: int | None,
+    seed_list: list[int],
+    prompt_mode: str,
+    max_new_tokens: int,
+    enable_prefix_caching: bool = False,
+) -> list[str]:
+    """Return every protocol deviation that invalidates `primary_endpoint_valid`."""
+    reasons: list[str] = []
+    if fixture:
+        reasons.append(f"fixture={fixture!r}")
+    if max_families:
+        reasons.append(f"max_families={max_families}")
+    if sorted(seed_list) != list(fb.DEFAULT_SEEDS):
+        reasons.append(f"seeds={seed_list!r} != {list(fb.DEFAULT_SEEDS)!r}")
+    compiler_mode = PROMPT_MODES.get(prompt_mode, prompt_mode)
+    if compiler_mode != STANDARD_COMPILER_PROMPT_MODE:
+        reasons.append(
+            f"nonstandard prompt_mode={prompt_mode!r} "
+            f"(compiler_prompt_mode={compiler_mode!r} != {STANDARD_COMPILER_PROMPT_MODE!r})"
+        )
+    if max_new_tokens != STANDARD_MAX_NEW_TOKENS:
+        reasons.append(f"nonstandard max_new_tokens={max_new_tokens} != {STANDARD_MAX_NEW_TOKENS}")
+    if enable_prefix_caching:
+        reasons.append("enable_prefix_caching=True")
+    return reasons
+
+
+def is_primary_endpoint_valid(
+    *,
+    fixture: str | None,
+    max_families: int | None,
+    seed_list: list[int],
+    prompt_mode: str,
+    max_new_tokens: int,
+    enable_prefix_caching: bool = False,
+) -> bool:
+    return not primary_endpoint_invalid_reasons(
+        fixture=fixture,
+        max_families=max_families,
+        seed_list=seed_list,
+        prompt_mode=prompt_mode,
+        max_new_tokens=max_new_tokens,
+        enable_prefix_caching=enable_prefix_caching,
+    )
 
 
 def _commit() -> str | None:
@@ -341,6 +418,36 @@ def compare(
             raise SystemExit(
                 f"--compare-base config mismatch on rendered_sha256: tuned={t_rsha!r} vs base={b_rsha!r}"
             )
+        if base_cfg.get("adapter") is not None:
+            raise SystemExit(
+                f"--compare-base run must be a Base run without an adapter, got adapter={base_cfg.get('adapter')!r}"
+            )
+        is_fixture = bool(
+            tuned_config.get("fixture")
+            or base_cfg.get("fixture")
+            or tuned_config.get("engine") == "fixture"
+            or base_cfg.get("engine") == "fixture"
+        )
+        base_w = (
+            base_cfg.get("base_weights_sha256")
+            if "base_weights_sha256" in base_cfg
+            else base_cfg.get("weights_sha256")
+        )
+        tuned_base_w = (
+            tuned_config.get("base_weights_sha256")
+            if "base_weights_sha256" in tuned_config
+            else tuned_config.get("weights_sha256")
+        )
+        if not is_fixture:
+            if not isinstance(base_w, str) or not base_w.strip():
+                raise SystemExit("--compare-base missing base weights_sha256 in base run config")
+            if not isinstance(tuned_base_w, str) or not tuned_base_w.strip():
+                raise SystemExit("--compare-base missing base weights_sha256 in tuned run config")
+        if base_w != tuned_base_w:
+            raise SystemExit(
+                f"--compare-base config mismatch on base weights_sha256: "
+                f"tuned={tuned_base_w!r} vs base={base_w!r}"
+            )
     base_by = {(row["seed"], row["id"]): row for row in base}
     tuned_by = {(row["seed"], row["id"]): row for row in tuned}
     if base_by.keys() != tuned_by.keys():
@@ -412,15 +519,25 @@ def main(argv=None) -> int:
         if adapter_weights.is_file():
             adapter_sha = _file_sha256(adapter_weights)
     model_ref = getattr(backend, "model_path", None)
+    model_ref_str = model_ref if isinstance(model_ref, str) else None
+    invalid_reasons = primary_endpoint_invalid_reasons(
+        fixture=args.fixture,
+        max_families=args.max_families,
+        seed_list=args.seed_list,
+        prompt_mode=args.prompt_mode,
+        max_new_tokens=args.max_new_tokens,
+        enable_prefix_caching=not args.no_prefix_caching,
+    )
     metrics = {
         "suite": fb.SUITE, "generator_version": fb.GENERATOR_VERSION, "suite_seal": seal,
         "primary_endpoint": "pooled macro_b1_by_stratum over the listed seeds (equal stratum weights)",
-        "primary_endpoint_valid": (not args.fixture and not args.max_families
-                                   and sorted(args.seed_list) == list(fb.DEFAULT_SEEDS)),
+        "primary_endpoint_valid": len(invalid_reasons) == 0,
+        "primary_endpoint_invalid_reasons": invalid_reasons,
         "config": {
             "model": model_ref, "adapter": str(args.adapter) if args.adapter else None,
             "adapter_sha256": adapter_sha,
-            "weights_sha256": _weights_sha256(model_ref if isinstance(model_ref, str) else None),
+            "weights_sha256": _weights_sha256(model_ref_str),
+            "base_weights_sha256": _base_weights_sha256(model_ref_str, adapter=args.adapter),
             "engine": getattr(backend, "engine", args.engine), "fixture": args.fixture,
             "enable_prefix_caching": not args.no_prefix_caching,
             "template_fingerprint": getattr(backend, "template_fingerprint", None),

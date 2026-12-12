@@ -1,0 +1,19 @@
+{
+  "track": "ft-gpt-oss",
+  "base": {
+    "repo": "unsloth/gpt-oss-20b-BF16",
+    "revision": "5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e"
+  },
+  "adapter": {
+    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public GPT-OSS-20B M1-3 checkpoint Hub repo",
+    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char checkpoint revision",
+    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] adapter_model.safetensors or merge_manifest.json SHA-256"
+  },
+  "training": {
+    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld M1-3 Variant D Hub dataset ID",
+    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
+    "file": "variant_d_harmony_native.jsonl",
+    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] exact training JSONL SHA-256"
+  },
+  "template_sha256": "cab74f751780de0e2379bfdd9b1f993cd1d3e24690afcef6ae913d5b75c46dd6"
+}

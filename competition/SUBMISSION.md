@@ -24,9 +24,13 @@ Matched offline official Check #8 evaluation on 1× NVIDIA H100 NVL (`public.ecr
 | Sealed `screen-v2` (24 amendments) | `0.7448` | `0.7448` | `+0.00 pp` |
 | Sealed `real-statutes` (17 amendments) | `1.0000` | `1.0000` | `+0.00 pp` |
 | B6 `IFEval` (42) / `GSM8K` (200) / `MMLU-Pro` (200) | `32/42` · `138/200` · `100/200` | `31/42` · `143/200` · `95/200` | `-1` · `+5` · `-5` |
-| `Tool-Use-80` (FAR) | `0.3750` (`0.0000`) | `0.3750` (`0.0000`) | `+0.00 pp` |
+| `Tool-Use-80` primary (FAR) | `0.3750` (`30/80`, `0/48` calls, `FAR 0.0000`) | `0.3750` (`30/80`, `0/48` calls, `FAR 0.0000`) | `+0.00 pp` |
+| `Tool-Use-80` post-hoc native-frame sensitivity *(non-primary)* | `0.8375` (`67/80`, `41/48` calls, `FAR 5/32`) | `0.8500` (`68/80`, `41/48` calls, `FAR 4/32`) | `+1.25 pp` *(post-hoc only)* |
 
-**Mechanistic finding:** Folding the small 24-step pure-RL LoRA update (`lr=1e-5`) into BF16 base weights attenuated `97.8%` of the delta (`mean_delta_retention_err=0.9776`, `mean_delta_cosine=0.2207`, `mean_nonzero_delta_frac=0.0244`), and evaluating under the shipped Hub template (`7f10e01c...`) rather than the final-channel prefill template (`d5e232bc...`) erased the earlier pilot lift. Track remains in **HOLD** (`final_review: false`) pending owner disposition and public artifact URLs (`TODO-FINAL [PENDING_FINAL_LOCK]`).
+**Audit notes & limitations:**
+1. **Independent HOLD gate:** Matched official `dev303` (`0.9752 → 0.9595`, `-1.57 pp`) independently breaches the `-0.5 pp` preregistered `dev` gate, and 3-seed `dev-hard` dropped `-5.56 pp`.
+2. **Merge & cross-run confounding:** BF16 merge verification recorded relative L2 error `mean_delta_retention_err=0.9776` (`||actual_bf16_delta - delta_w||_2 / ||delta_w||_2`; `mean_delta_proj_ratio=0.0662`, `mean_delta_cosine=0.2207`, `mean_nonzero_delta_frac=0.0244`). Because both the prior `modal6` evaluation and this official `H100_NVL` evaluation merged the same `855225a4` adapter to BF16 across 120 tensors (and the shared backend already adds final-channel prefill for non-tool prompts), cross-run differences remain confounded across template hash, runtime, batch size, stop handling, merge implementation, and 3-seed aggregation rather than isolated to a single factor.
+3. **Tool-Use-80 parser limitation:** Primary `policyforge/eval/tool_use.py` misses pinned Inkling native tool frames, yielding `0/48` calls on both arms (`30/80` each). A symmetric post-hoc strict native-frame sensitivity check on the receipt-verified prediction files (`channels.json`) scores `67/80` Base vs `68/80` Tuned (`41/48` executable calls each, `FAR 5/32` vs `4/32`). Original primary scores remain primary; this sensitivity check neither rescues `dev`/`dev-hard` nor establishes a tool-use gain. Track remains in **HOLD** (`final_review: false`) pending owner disposition and public artifact URLs (`TODO-FINAL [PENDING_FINAL_LOCK]`).
 
 ## How to reproduce
 

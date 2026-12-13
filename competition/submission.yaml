@@ -17,34 +17,51 @@ description: >-
   our 22-group execution-verified integer-cents frontier pool (frontier_int_cents_egca_v2.jsonl,
   SHA 0bf187f69c2f..., zero hits across the canonical evaluation firewall), replicated across
   2 independent seeds (s303 855225a4... / s101 0251d946...).
-  TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment three-seed B1, B6, and
-  Tool-Use-80 retention metrics and public artifact pins.
+  TODO-FINAL [PENDING_FINAL_LOCK] fills public Hub artifact pins and writeup/X links.
+  HONEST CHECK #8 VERDICT (HOLD pending owner decision): under matched H100 NVL merged-BF16
+  vllm-0.34.0rc1.dev1133 evaluation (template 7f10e01c...), s303 regressed on dev (-0.28 pp,
+  0.9605->0.9577) and dev-hard (-5.56 pp, 0.7608->0.7052), tied screen-v2 (0.7448),
+  real-statutes (1.0000), and tool-use (0.3750, FAR 0.0000), and cleared all B6 count floors
+  (IFEval 32->31, GSM8K 138->143, MMLU-Pro 100->95) due to BF16 merge attenuation of the
+  24-step pure-RL delta (mean_delta_retention_err=0.9776, mean_cos=0.2207).
 base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 run:
   command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-inkling/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec env HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python \"$script\" smoke --root /tmp/policyforge-ft-inkling --arm tuned --engine \"$eng\" \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
   hardware: H100
-  minutes: null # TODO-FINAL [PENDING_FINAL_LOCK] measured smoke runtime in minutes
+  minutes: 25.6 # Full matched 3-seed core eval runtime on 1x H100 NVL (1536.1s tuned / 1479.8s base)
 result:
   metric: Family-macro B1 four-decision pair success across three fresh dev seeds
   unit: fraction
-  baseline: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env stock 3-pass base 3-seed mean
-  value: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env final Inkling-E1 clean adapter 3-seed mean
+  baseline: 0.9605 # Matched H100 NVL Base E0 3-seed dev mean (0.960457: s303=0.9752, s101=0.9611, s202=0.9451)
+  value: 0.9577 # Matched H100 NVL EGCA-CISPO v2 s303 merged-BF16 3-seed dev mean (0.957685: s303=0.9595, s101=0.9507, s202=0.9629; HONEST -0.28 pp)
   repeats: 3
-  seed: null # TODO-FINAL [PENDING_FINAL_LOCK] training seed of selected Inkling clean adapter
+  seed: 303
   conditions: >-
     Fresh dev (120 amendments/seed) and fresh dev-hard (48 amendments/seed) run on 3 seeds
     (303, 101, 202); fixed sealed Screen v2 (24 amendments, 192 pairs), Real-statutes (17
     amendments, 119 pairs), B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro), and Tool-Use-80 (80
     items) run once deterministically per arm. Matched offline greedy zero-shot decoding
     (HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1, --no-prefix-caching /
-    enable_prefix_caching=False enforced by submission_eval.py, 1,024-token cap) on stock
-    3-pass thinkingmachines/Inkling-2-Mini with verified effort=0 and end-of-sampling EOS
-    handling. One-shot fresh_blind_v3 evaluation is kept strictly separate in
-    scripts/eval_fresh_blind.py.
-    TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment Inkling clean scores and confirming seed.
-  points: [] # TODO-FINAL [PENDING_FINAL_LOCK] per-seed dev, dev-hard, screen-v2, real-statutes, B6, and Tool-Use-80 points
+    enable_prefix_caching=False enforced by submission_eval.py, batch 48, 1,024-token cap) on
+    1x NVIDIA H100 NVL inside public.ecr.aws/whitecircle/halo:vllm-0.34.0rc1.dev1133 (commit
+    540d806fc33396f391ba8756b858d3ee1ca5627d, exact template_sha256
+    7f10e01ceebb2c1efd824cd02489ecba9cabadd483e62871fa6963f739bdace6). One-shot fresh_blind_v3
+    and fresh_blind_v5 evaluations remain sealed (0 exposure).
+  points:
+  - {suite: dev, seed: 303, baseline: 0.9752, value: 0.9595}
+  - {suite: dev, seed: 101, baseline: 0.9611, value: 0.9507}
+  - {suite: dev, seed: 202, baseline: 0.9451, value: 0.9629}
+  - {suite: dev-hard, seed: 303, baseline: 0.7505, value: 0.7115}
+  - {suite: dev-hard, seed: 101, baseline: 0.7151, value: 0.6839}
+  - {suite: dev-hard, seed: 202, baseline: 0.8167, value: 0.7203}
+  - {suite: screen-v2, seed: 303, baseline: 0.7448, value: 0.7448}
+  - {suite: real-statutes, seed: 303, baseline: 1.0000, value: 1.0000}
+  - {suite: b6-ifeval, seed: 303, baseline: 0.7619, value: 0.7381, base_correct: 32, tuned_correct: 31, n: 42}
+  - {suite: b6-gsm8k, seed: 303, baseline: 0.6900, value: 0.7150, base_correct: 138, tuned_correct: 143, n: 200}
+  - {suite: b6-mmlu-pro, seed: 303, baseline: 0.5000, value: 0.4750, base_correct: 100, tuned_correct: 95, n: 200}
+  - {suite: tool-use-80, seed: 303, baseline: 0.3750, value: 0.3750, base_far: 0.0, tuned_far: 0.0}
 optimization:
   category: ''
   dataset: ''

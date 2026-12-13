@@ -301,14 +301,15 @@ def auditable_texts(rows: list[dict]):
                 yield row["id"], message
 
 
-def firewall_receipt(raw: bytes, rows: list[dict], anchors: dict[str, list[str]]) -> dict:
+def firewall_receipt(raw: bytes, rows: list[dict], anchors: dict[str, list[str]], *,
+                     collect_texts=auditable_texts) -> dict:
     minimums = composite_suite_minimums()
     if len(anchors) < MIN_SUITES or not minimums.keys() <= anchors.keys() or any(
         not isinstance(texts, list) or any(not isinstance(text, str) or not words(text) for text in texts)
         or len(set(texts)) < minimums.get(name, 1) for name, texts in anchors.items()
     ):
         raise ValueError("firewall requires populated anchors for all 28 canonical suites")
-    texts = list(auditable_texts(rows))
+    texts = list(collect_texts(rows))
     result = audit(texts, anchors, identifiers=wave1_identifiers())
     marker_hits = len({row_id for row_id, message in texts if has_benchmark_identifier(message)})
     if result["conflicts"] or marker_hits:
@@ -322,11 +323,11 @@ def firewall_receipt(raw: bytes, rows: list[dict], anchors: dict[str, list[str]]
     }
 
 
-def verify_firewall(raw: bytes, rows: list[dict], receipt: dict) -> None:
+def verify_firewall(raw: bytes, rows: list[dict], receipt: dict, *, collect_texts=auditable_texts) -> None:
     if (not isinstance(receipt, dict) or receipt.get("schema") != FIREWALL_SCHEMA
             or receipt.get("dataset_sha256") != sha256(raw)
             or type(receipt.get("rows")) is not int or receipt["rows"] != len(rows)
-            or type(receipt.get("texts")) is not int or receipt["texts"] != sum(1 for _ in auditable_texts(rows))):
+            or type(receipt.get("texts")) is not int or receipt["texts"] != sum(1 for _ in collect_texts(rows))):
         raise ValueError("firewall receipt is missing or fails dataset SHA-256 and row binding")
     minimums = composite_suite_minimums()
     suites = receipt.get("suites")

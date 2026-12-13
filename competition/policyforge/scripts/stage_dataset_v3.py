@@ -23,7 +23,9 @@ from policyforge.data_factory.teacher_pool import TEACHERS, rights_restricted, v
 from policyforge.eval.compile import extract_program
 from policyforge.world.types import Amendment
 from scripts.export_pf_realworld import GENERATORS, _strings
-from scripts.stage_dataset_release import _render_card, is_open_weight_generator
+from scripts.stage_dataset_release import (
+    LOCAL_GENERATOR_PROVIDERS, PROVIDER_TERMS, QUARANTINED_SOURCE, _render_card, is_open_weight_generator,
+)
 from scripts.submission_eval import digest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,6 +73,8 @@ def _assert_public(raw: str, filename: str) -> None:
     decoded = unquote(raw)
     if "/Users/" in decoded or PRIVATE_KEY.search(decoded):
         raise ValueError(f"{filename}: local path or credential pattern")
+    if filename.endswith(".jsonl") and QUARANTINED_SOURCE.search(decoded):
+        raise ValueError(f"{filename}: quarantine marker")
     if filename.endswith(".jsonl") and CLOSED_TEXT.search(decoded):
         raise ValueError(f"{filename}: closed-model text or metadata")
 
@@ -160,9 +164,15 @@ def _generators(specs) -> list[str]:
     return sorted({GENERATOR_ALIASES.get(spec, spec) for spec in specs})
 
 
+def _approved_generator(spec: str) -> bool:
+    return spec in OPEN_GENERATORS or (
+        spec.split(":", 1)[0] in LOCAL_GENERATOR_PROVIDERS and is_open_weight_generator(spec)
+    )
+
+
 def _require_open(specs) -> list[str]:
     gens = _generators(specs)
-    if not OPEN_GENERATORS.issuperset(gens):
+    if not all(map(_approved_generator, gens)):
         raise ValueError("unapproved generator in release input")
     return gens
 
@@ -223,7 +233,7 @@ def _traces(rows, sources, withheld, *, pool: bool, rights_overlaps=None):
             dropped["rights_withheld_rows"] += 1
             continue
         gens = _generators(row["generated_with"])
-        if not OPEN_GENERATORS.issuperset(gens):
+        if not all(map(_approved_generator, gens)):
             if not pool:
                 raise ValueError("unapproved generator in verified traces")
             dropped["closed_model_withheld_rows"] += 1
@@ -370,13 +380,20 @@ def _card(receipt: dict) -> str:
     licenses = "\n".join(f"| {license_name} | {n:,} |"
                          for license_name, n in sorted(receipt["amendments_by_source_license"].items()))
     summary = receipt["white_circle_curation"]
-    return content.format(
+    rendered = content.format(
         config_rows=configs, generator_rows=generators, license_rows=licenses,
         verified_rows=f"{receipt['verified_corpus_rows']:,}", total_rows=f"{receipt['total_rows']:,}",
         screened=summary["rows_screened"], passed=summary["rows_passed"], curation_input=summary["rows_in_input"],
         amendments_checked=receipt["c1"]["amendments"]["checked"], traces_checked=receipt["c1"]["traces"]["checked"],
         suite_count=len(receipt["anchors"]),
     )
+    local_providers = sorted({
+        gen.split(":", 1)[0] for entry in receipt["configs"].values() for gen in entry["released_by_generator"]
+    } & LOCAL_GENERATOR_PROVIDERS)
+    if local_providers:
+        terms = "\n".join(f"- `{provider}` — {PROVIDER_TERMS[provider]}" for provider in local_providers)
+        rendered = rendered.rstrip() + f"\n\n### Local and procedural generator terms\n\n{terms}\n"
+    return rendered
 
 
 def stage_v3_release(

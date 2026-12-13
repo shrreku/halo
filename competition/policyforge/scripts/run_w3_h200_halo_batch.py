@@ -176,7 +176,8 @@ def validate_smoke_steps(steps: int) -> None:
         raise ValueError("smoke max_steps must be between 1 and 5")
 
 
-def stage_environments(parent: dict[str, str], model_cache: Path, *, token_home: Path | None = None) -> tuple[dict, dict]:
+def stage_environments(parent: dict[str, str], model_cache: Path, *, token_home: Path | None = None,
+                       halo_root: Path | None = None) -> tuple[dict, dict]:
     online = {key: value for key, value in parent.items()
               if key not in {"HF_HUB_OFFLINE", "HF_DATASETS_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_DEBUG"}}
     online.update(HF_HOME=str(model_cache), HF_HUB_CACHE=str(model_cache / "hub"),
@@ -185,6 +186,8 @@ def stage_environments(parent: dict[str, str], model_cache: Path, *, token_home:
                   HF_DATASETS_CACHE=str(model_cache / "datasets"), HF_HUB_DISABLE_TELEMETRY="1",
                   HF_HUB_VERBOSITY="warning",
                   HF_ENDPOINT="https://huggingface.co")
+    if halo_root is not None:
+        online["PYTHONPATH"] = os.pathsep.join(filter(None, (str(halo_root), parent.get("PYTHONPATH"))))
     if token_home is not None:
         online.setdefault("HF_TOKEN_PATH", str(token_home / "token"))
     offline = {key: value for key, value in online.items()
@@ -194,11 +197,18 @@ def stage_environments(parent: dict[str, str], model_cache: Path, *, token_home:
     return online, offline
 
 
-def plan(configs: dict, receipt: dict, *, skip_existing: bool = False) -> dict:
+def validate_bucket_prefix(prefix: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*", prefix):
+        raise ValueError("bucket prefix must be a relative path with safe components")
+    return prefix
+
+
+def plan(configs: dict, receipt: dict, *, skip_existing: bool = False,
+         bucket_prefix: str = BUCKET_PREFIX) -> dict:
     validate_smoke_steps(SMOKE_STEPS)
     return {
         "image": IMAGE, "gpu": "1x H200", "dataset_sha256": receipt["dataset_sha256"],
-        "suite_count": receipt["suite_count"], "bucket": BUCKET, "bucket_prefix": BUCKET_PREFIX,
+        "suite_count": receipt["suite_count"], "bucket": BUCKET, "bucket_prefix": validate_bucket_prefix(bucket_prefix),
         "skip_existing": skip_existing,
         "arms": [
             {"arm": arm, "model": cfg["model_name_or_path"], "revision": cfg.get("model_revision", "main"),
@@ -223,6 +233,21 @@ def check_gpu(min_gib: float) -> None:
     name, mib = output[0].rsplit(",", 1)
     if not any(tag in name for tag in ("H200", "H100")) or not positive(float(mib)) or float(mib) / 1024 < min_gib:
         raise ValueError(f"expected one H200 or H100 with at least {min_gib} GiB VRAM")
+
+
+def check_hopper_kernel(halo_root: Path, configs: dict) -> None:
+    # The live hardware preflight admits Hopper (H100/H200) only.
+    gated_delta = any(
+        arm == "ft-hf" or re.search(r"qwen3[._-]5[._-]9b|gated[._ -]?delta|\bfla\b",
+                                    json.dumps({arm: config}), re.IGNORECASE)
+        for arm, config in configs.items()
+    )
+    if gated_delta and not (halo_root / "halo/kernels/gated_delta_backward.py").is_file():
+        raise ValueError(
+            "Missing Hopper halo/kernels/gated_delta_backward.py. Stage halo-private @ d1828363 "
+            "as HALO_ROOT and prepend it to PYTHONPATH before launching; the frozen /workspace "
+            "image may lack the patched kernel."
+        )
 
 
 def check_disk(work_root: Path, hf_home: Path) -> None:
@@ -388,6 +413,80 @@ def write_json(path: Path, value: dict) -> None:
         file.write("\n")
 
 
+def check_stage1_convergence(
+    out: Path, *, log_dir: Path | None = None, require_convergence: bool = False,
+    min_loss_drop: float = 0.0,
+) -> dict:
+    """Measure the absolute loss drop and reject unsafe optimizer histories."""
+    if not math.isfinite(min_loss_drop) or min_loss_drop < 0:
+        raise ValueError("convergence min_loss_drop must be finite and nonnegative")
+    log_dir = log_dir or out
+    states = [path for path in out.glob("checkpoint-*/trainer_state.json")
+              if re.fullmatch(r"checkpoint-[0-9]+", path.parent.name)]
+    state_path = out / "trainer_state.json"
+    if not state_path.is_file() and states:
+        state_path = max(states, key=lambda path: int(path.parent.name.split("-")[-1]))
+    if state_path.is_file():
+        state = json.loads(state_path.read_text())
+        history = state.get("log_history", [])
+        step_count = state.get("global_step")
+    else:
+        candidates = (out / "events.jsonl", log_dir / "events.jsonl", log_dir / "train.log")
+        history = []
+        for source in dict.fromkeys(candidates):
+            if source.is_file():
+                history = list(_loss_log_records(source))
+                if history:
+                    break
+        step_count = max((record["step"] for record in history), default=0)
+    losses = [record["loss"] for record in history
+              if "loss" in record and type(record.get("step")) is int and record["step"] > 0]
+    if (type(step_count) is not int or step_count <= 0 or not losses
+            or any(type(loss) not in (int, float) or not math.isfinite(loss) for loss in losses)
+            or any(record.get("nonfinite_steps_skipped") for record in history)):
+        raise ValueError("Stage-1 convergence check needs positive steps and finite optimizer losses")
+    first, last = losses[0], losses[-1]
+    if any(loss > 1.5 * first for loss in losses[1:]):
+        raise ValueError("Stage-1 convergence check found a loss explosion above 1.5x the initial loss")
+    converged = last <= first - min_loss_drop
+    report = {"first_loss": first, "last_loss": last, "step_count": step_count, "converged": converged}
+    if require_convergence and not converged:
+        raise ValueError(f"Stage-1 convergence check failed (minimum absolute drop {min_loss_drop}): {report}")
+    return report
+
+
+def _loss_log_records(source: Path):
+    # Transformers prints Python dicts to train.log and emits JSON objects in events.jsonl.
+    implicit_step = 0
+    with source.open(errors="replace") as stream:
+        for line in stream:
+            start, end = line.find("{"), line.rfind("}")
+            if start < 0 or end < start:
+                continue
+            payload = line[start:end + 1]
+            try:
+                record = json.loads(payload)
+            except ValueError:
+                # literal_eval cannot decode the bare nan/inf tokens in Trainer log dicts.
+                payload = re.sub(r"(:\s*)([-+]?(?:nan|inf(?:inity)?))(?=\s*[,}])",
+                                 r"\1'\2'", payload, flags=re.IGNORECASE)
+                try:
+                    record = ast.literal_eval(payload)
+                except (ValueError, SyntaxError):
+                    continue
+            if isinstance(record, dict) and "loss" in record:
+                if source.name == "train.log":
+                    implicit_step += 1  # The Wave 3 recipes log each optimizer step.
+                    if isinstance(record["loss"], str):
+                        try:
+                            record["loss"] = float(record["loss"])
+                        except ValueError:
+                            pass  # The convergence gate rejects malformed loss values.
+                step = record.setdefault("step", record.get("global_step", implicit_step))
+                if type(step) is int and step > 0:
+                    yield record
+
+
 def check_checkpoint(out: Path, requested_steps: int | None) -> tuple[Path, dict]:
     states = []
     for checkpoint in out.glob("checkpoint-*"):
@@ -525,13 +624,23 @@ def hub_worker(action: str, *args: str) -> None:
     private_bucket(api)
     if action == "private":
         return
+    bucket_prefix = validate_bucket_prefix(os.environ.get("POLICYFORGE_W3_BUCKET_PREFIX", BUCKET_PREFIX))
     if action == "completed":
         arm, output = args
         if arm not in RECIPE_STEMS:
             raise ValueError("invalid Wave 3 receipt lookup arm")
-        paths = {f"{BUCKET_PREFIX}/{arm}/s{seed}/{TRAIN_RECEIPT_NAME}": seed for seed in SEEDS}
+        paths = {f"{bucket_prefix}/{arm}/s{seed}/{TRAIN_RECEIPT_NAME}": seed for seed in SEEDS}
         found = {entry.path for entry in api.get_bucket_paths_info(BUCKET, paths)}
-        write_json(Path(output), {"seeds": [seed for path, seed in paths.items() if path in found]})
+        receipt = {"seeds": [seed for path, seed in paths.items() if path in found]}
+        expected_sha = os.environ.get("POLICYFORGE_W3_DATASET_SHA256")
+        if bucket_prefix != BUCKET_PREFIX and expected_sha and found:
+            with TemporaryDirectory(prefix=".w3-completed-", dir=Path(output).parent) as tmp:
+                items = [(path, Path(tmp) / f"s{seed}.json") for path, seed in paths.items() if path in found]
+                api.download_bucket_files(BUCKET, items, raise_on_missing_files=True)
+                receipt["dataset_mismatch"] = any(
+                    strict_json(local.read_text()).get("dataset_sha256") != expected_sha for _, local in items
+                )
+        write_json(Path(output), receipt)
         return
     if action != "publish":
         raise ValueError("unknown Wave 3 Hub action")
@@ -539,7 +648,7 @@ def hub_worker(action: str, *args: str) -> None:
     if arm not in RECIPE_STEMS or seed not in {str(seed) for seed in SEEDS}:
         raise ValueError("invalid Wave 3 upload target")
     checkpoint, receipt = Path(checkpoint_name), Path(receipt_name)
-    prefix = f"{BUCKET_PREFIX}/{arm}/s{seed}"
+    prefix = f"{bucket_prefix}/{arm}/s{seed}"
     files = {
         f"{prefix}/{path.relative_to(checkpoint).as_posix()}": path for path in checkpoint.rglob("*")
         if path.is_file() and not path.is_symlink() and (
@@ -591,9 +700,11 @@ def live_batch(args, configs: dict, raw: bytes, rows: list[dict], receipt: dict,
     work_root = args.work_root.resolve()
     halo_root = args.halo_root.resolve()
     hf_home = args.hf_home.resolve()
+    bucket_prefix = validate_bucket_prefix(getattr(args, "bucket_prefix", BUCKET_PREFIX))
+    check_hopper_kernel(halo_root, configs)
     check_disk(work_root, hf_home)
     # A unique local run prevents accidental reuse of an interrupted training directory.
-    work = work_root / BUCKET_PREFIX.split("/")[-1]
+    work = work_root / bucket_prefix.split("/")[-1]
     try:
         work.mkdir(mode=0o700)
     except FileExistsError:
@@ -611,7 +722,9 @@ def live_batch(args, configs: dict, raw: bytes, rows: list[dict], receipt: dict,
     smoke_data.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in smoke_rows))
     smoke_data.chmod(0o400)
     smoke_data_sha256 = file_sha(smoke_data)
-    hub_env, offline = stage_environments(dict(os.environ), hf_home, token_home=hf_home)
+    hub_env, offline = stage_environments(dict(os.environ), hf_home, token_home=hf_home, halo_root=halo_root)
+    hub_env.update(POLICYFORGE_W3_BUCKET_PREFIX=bucket_prefix,
+                   POLICYFORGE_W3_DATASET_SHA256=receipt["dataset_sha256"])
     deadline.run([*worker, "--internal-hub", "private"], cwd=halo_root, env=hub_env, log=work / "bucket.log")
     deadline.run([*worker, "--internal-schema", str(halo_root), *configs],
                  cwd=halo_root, env=offline, log=work / "schema.log")
@@ -626,18 +739,24 @@ def live_batch(args, configs: dict, raw: bytes, rows: list[dict], receipt: dict,
         arm_root = work / arm
         arm_root.mkdir()
         pending_seeds = SEEDS
-        if args.skip_existing:
+        if args.skip_existing or bucket_prefix != BUCKET_PREFIX:
             lookup = arm_root / "completed_seeds.json"
             deadline.run([*worker, "--internal-hub", "completed", arm, str(lookup)],
                          cwd=halo_root, env=hub_env, log=arm_root / "completed_seeds.log")
-            completed = strict_json(lookup.read_text())["seeds"]
+            lookup_receipt = strict_json(lookup.read_text())
+            completed = lookup_receipt["seeds"]
+            if lookup_receipt.get("dataset_mismatch"):
+                raise ValueError("bucket prefix already contains a completed run for a different dataset")
+            if completed and not args.skip_existing:
+                raise ValueError("bucket prefix already has completed seeds. Use --skip-existing or a new prefix.")
             pending_seeds = tuple(seed for seed in SEEDS if seed not in completed)
             for seed in completed:
                 print(json.dumps({"arm": arm, "seed": seed, "skipped_existing": True}), flush=True)
             if not pending_seeds:
                 continue
         with TemporaryDirectory(dir=hf_home, prefix=f"w3-{arm}-") as model_cache:
-            online, offline = stage_environments(dict(os.environ), Path(model_cache), token_home=hf_home)
+            online, offline = stage_environments(dict(os.environ), Path(model_cache), token_home=hf_home, halo_root=halo_root)
+            online["POLICYFORGE_W3_BUCKET_PREFIX"] = bucket_prefix
             snapshot = arm_root / "snapshot.json"
             deadline.run([*worker, "--internal-hub", "snapshot", config["model_name_or_path"],
                           config.get("model_revision", "main"), str(snapshot)], cwd=halo_root,
@@ -673,6 +792,12 @@ def live_batch(args, configs: dict, raw: bytes, rows: list[dict], receipt: dict,
                 recipe.write_text(yaml.safe_dump(resolved))
                 print(json.dumps({"arm": arm, "stage": stage, "seed": seed, "status": "starting"}), flush=True)
                 deadline.run(command, cwd=halo_root, env=offline, log=stage_root / "train.log")
+                if stage != "smoke":
+                    convergence = check_stage1_convergence(
+                        out, log_dir=stage_root,
+                        require_convergence=getattr(args, "require_convergence", False),
+                        min_loss_drop=getattr(args, "min_loss_drop", 0.0),
+                    )
                 checkpoint, metrics = check_checkpoint(out, SMOKE_STEPS if stage == "smoke" else None)
                 if stage == "smoke":
                     smoke_proof = strict_json((out / "smoke_readback.json").read_text())
@@ -690,7 +815,7 @@ def live_batch(args, configs: dict, raw: bytes, rows: list[dict], receipt: dict,
                     "firewall_suites_sha256": {name: suite["sha256"] for name, suite in receipt["suites"].items()},
                     "resolved_recipe_sha256": file_sha(recipe), "halo_smpo_sha256": file_sha(Path(entry)),
                     "template_sha256": file_sha(template) if template else None,
-                    "smoke": smoke_proof, **metrics,
+                    "smoke": smoke_proof, "stage1_convergence": convergence, **metrics,
                 })
                 deadline.run([*worker, "--internal-hub", "publish", arm, str(seed), str(checkpoint),
                               str(seed_receipt)], cwd=halo_root, env=online, log=stage_root / "publish.log", publish=True)
@@ -702,16 +827,24 @@ def main() -> None:
     parser.add_argument("--dataset", required=True, type=Path)
     parser.add_argument("--firewall", type=Path, help="Override the default dataset .firewall.json path")
     parser.add_argument("--work-root", type=Path, required=True)
-    parser.add_argument("--halo-root", type=Path, default=ROOT / "halo-private")
+    parser.add_argument("--halo-root", type=Path, default=Path(os.getenv("HALO_ROOT", ROOT / "halo-private")))
     parser.add_argument("--hf-home", type=Path, default=Path(os.getenv("HF_HOME", "~/.cache/huggingface")).expanduser())
     parser.add_argument("--min-vram-gib", type=float, default=120.0)
     parser.add_argument("--soft-budget-sec", type=float, help="Required live. Allow 120s extra before the provider timeout.")
     parser.add_argument("--arm", choices=RECIPE_STEMS, action="append", help="Select an arm. Default is all four.")
     parser.add_argument("--skip-existing", action="store_true",
                         help="Skip seeds with a completed receipt in the private batch bucket.")
+    parser.add_argument("--bucket-prefix", default=BUCKET_PREFIX,
+                        help="Private bucket path for this batch. Use a unique content-addressed prefix for new inputs.")
+    parser.add_argument("--require-convergence", action="store_true",
+                        help="Reject a completed Stage-1 run unless it meets the loss-drop threshold.")
+    parser.add_argument("--min-loss-drop", type=float, default=0.0, help="Minimum absolute Stage-1 loss drop.")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
+        validate_bucket_prefix(args.bucket_prefix)
+        if not math.isfinite(args.min_loss_drop) or args.min_loss_drop < 0:
+            raise ValueError("--min-loss-drop must be finite and nonnegative")
         selected_arms = tuple(dict.fromkeys(args.arm)) if args.arm else tuple(RECIPE_STEMS)
         min_required_vram = 120.0 if any(a in ("ft-gemma", "ft-meta") for a in selected_arms) else 75.0
         if not positive(args.min_vram_gib) or args.min_vram_gib < min_required_vram:
@@ -726,7 +859,9 @@ def main() -> None:
         raw, rows, receipt = validate_dataset(args.dataset, args.firewall)
         configs = load_recipes(args.halo_root, dict.fromkeys(args.arm or RECIPE_STEMS))
         if args.dry_run:
-            print(json.dumps(plan(configs, receipt, skip_existing=args.skip_existing), indent=2))
+            report = plan(configs, receipt, skip_existing=args.skip_existing, bucket_prefix=args.bucket_prefix)
+            report.update(require_convergence=args.require_convergence, min_loss_drop=args.min_loss_drop)
+            print(json.dumps(report, indent=2))
         else:
             live_batch(args, configs, raw, rows, receipt, deadline)
     except BatchStop as exc:

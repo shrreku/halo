@@ -38,7 +38,8 @@ NUMBER = re.compile(
 )
 BOXED = re.compile(r"\\boxed\s*\{\s*([^{}]*?)\s*\}")
 ANSWER_MARKER = re.compile(
-    r"\b(?:(?P<final>(?i:final\s+answer)\b)(?:\s+(?i:is)\b)?\s*:?|(?i:answer(?:\s+is\b\s*:?|\s*:)))\s*"
+    r"\b(?:(?P<final>(?i:final\s+(?:answer|option(?:\s+letter)?))\b)(?:\s+(?i:is)\b)?\s*:?"
+    r"|(?i:(?:answer|option(?:\s+letter)?)(?:\s+is\b\s*:?|\s*:)))\s*"
     r"(?:\(([A-J])\)|([A-J])(?=[ \t]*(?:$|[.)!,;:?\n—-])))"
 )
 LETTER = re.compile(r"(?:\(([A-J])\)|([A-J])\)?)[.]?")
@@ -63,6 +64,10 @@ def _letter(reply: str) -> str | None:
     if matches:
         match = next((match for match in reversed(matches) if match["final"]), matches[-1])
         return match[2] or match[3]
+    for boxed in reversed(BOXED.findall(cleaned)):
+        b_match = LETTER.fullmatch(boxed.strip())
+        if b_match:
+            return b_match[1] or b_match[2]
     last_line = cleaned.rsplit("\n", 1)[-1].strip()
     match = LETTER.fullmatch(last_line) or OPTION_START.match(last_line)
     return (match[1] or match[2]) if match else None

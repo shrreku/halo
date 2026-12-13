@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Score a local Base or Tuned model on the sealed fresh_blind_v3 suite, fully offline.
+"""Score a local Base or Tuned model on the selected sealed fresh blind suite, fully offline.
 
 Examples:
   # Judged run (3 seeds, staged weights, no network, no API keys)
@@ -70,8 +70,12 @@ class FixtureBackend:
 
 
 def _fixture_reply(kind: str, item: dict, version: str, family_index: int) -> str:
-    gold = item[f"{version}_reference_code"]
-    stale = item["old_reference_code"]
+    if "old_reference_code" in item:
+        gold = item[f"{version}_reference_code"]
+        stale = item["old_reference_code"]
+    else:
+        gold = item[version]["reference"]
+        stale = item["old"]["reference"]
     code = {"gold": gold, "old_only": stale, "invalid": None,
             "mixed": gold if family_index % 2 == 0 else stale}[kind]
     if code is None:
@@ -202,6 +206,8 @@ def _commit() -> str | None:
 
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--suite", choices=("fresh_blind_v3", "fresh_blind_hard_v4", "fresh_blind_v5"),
+                        default="fresh_blind_v3")
     backend = parser.add_mutually_exclusive_group(required=True)
     backend.add_argument("--model", help="Staged full checkpoint directory or cached HF id (local files only)")
     backend.add_argument("--fixture", choices=FIXTURES, help="CPU test backend; never a reportable result")
@@ -215,7 +221,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     add_max_new_tokens_argument(parser)
     parser.add_argument("--batch-size", type=int, default=LOCAL_BATCH_SIZE)
     parser.add_argument("--seeds", default=",".join(map(str, fb.DEFAULT_SEEDS)),
-                        help="Comma-separated generator seeds (default: %(default)s); any int works")
+                        help="Comma-separated generator seeds (default: %(default)s); v5 uses registered seeds only")
     parser.add_argument("--prompt-mode", choices=sorted(PROMPT_MODES), default="standard",
                         help="standard = zero-shot compiler prompt (default)")
     parser.add_argument("--out", type=Path, required=True, help="New or empty output directory")
@@ -241,12 +247,32 @@ def parse_args(argv=None) -> argparse.Namespace:
     return args
 
 
+def _module(args):
+    if args.suite == "fresh_blind_hard_v4":
+        from policyforge.eval import fresh_blind_hard_v4
+        return fresh_blind_hard_v4
+    if args.suite == "fresh_blind_v5":
+        from policyforge.eval import fresh_blind_v5
+        return fresh_blind_v5
+    return fb
+
+
 def _suite(args) -> tuple[dict[int, list[dict]], dict]:
-    suites = fb.generate_fresh_blind_seeds(args.seed_list)
+    module = _module(args)
+    if args.suite == "fresh_blind_v5":
+        if set(args.seed_list) - set(module.DEFAULT_SEEDS):
+            raise SystemExit(f"{args.suite} requires registered seeds from {module.DEFAULT_SEEDS}")
+        try:
+            registered = module.load_sealed_suite()
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"{args.suite}: {error}") from error
+        suites = {seed: registered[seed] for seed in args.seed_list}
+    else:
+        suites = module.generate_fresh_blind_seeds(args.seed_list)
     if args.max_families:
-        keep = {fam.key for fam in fb.FAMILIES[:args.max_families]}
+        keep = {fam.key for fam in module.FAMILIES[:args.max_families]}
         suites = {seed: [item for item in items if item["family"] in keep] for seed, items in suites.items()}
-    seal = fb.seal_suite(suites)
+    seal = module.seal_suite(suites)
     if args.expect_suite_sha and args.expect_suite_sha != seal["suite_sha256"]:
         raise SystemExit(f"suite seal mismatch: expected {args.expect_suite_sha}, got {seal['suite_sha256']}")
     return suites, seal
@@ -254,12 +280,12 @@ def _suite(args) -> tuple[dict[int, list[dict]], dict]:
 
 def _backend(args, suites):
     if args.fixture:
-        family_index = {fam.key: index for index, fam in enumerate(fb.FAMILIES)}
+        family_index = {fam.key: index for index, fam in enumerate(_module(args).FAMILIES)}
         mode = PROMPT_MODES[args.prompt_mode]
         replies = {}
         for items in suites.values():
             for item in items:
-                prompts = fb.prompt_texts(item, mode)
+                prompts = _module(args).prompt_texts(item, mode)
                 for version, prompt in prompts.items():
                     replies[prompt] = _fixture_reply(args.fixture, item, version, family_index[item["family"]])
         return FixtureBackend(args.fixture, replies)
@@ -279,12 +305,12 @@ def _generate(backend, prompts: list[str], batch_size: int, seed: int) -> list[s
 
 def evaluate_seed(backend, items: list[dict], seed: int, args, predictions) -> list[dict]:
     """Prepare references in C1, compile both versions with the model, score B1; return per-amendment rows."""
-    checked = fb.prepare_suite(items, args.workers)
+    checked = _module(args).prepare_suite(items, args.workers)
     bad = [item["id"] for item, (ready, problems) in zip(items, checked, strict=True) if ready is None or problems]
     if bad:
         raise SystemExit(f"suite self-verification failed for {len(bad)} amendments, e.g. {bad[:3]}")
     if not args.max_families:
-        baselines = fb._score_baselines(items, checked)
+        baselines = _module(args)._score_baselines(items, [ready for ready, _ in checked])
         for bname, binfo in baselines.items():
             if bname == "gold":
                 if binfo["b1"] != 1.0:
@@ -294,11 +320,11 @@ def evaluate_seed(backend, items: list[dict], seed: int, args, predictions) -> l
                     f"suite self-verification failed: shortcut baseline {bname!r} exceeded 0.55 "
                     f"(b1={binfo['b1']}, macro={binfo['macro_b1_by_stratum']})"
                 )
-        cb = fb._counterbalance_report(items)
+        cb = _module(args)._counterbalance_report(items)
         if not cb["ok"]:
             raise SystemExit(f"suite self-verification failed: optional-field counterbalance broken ({cb})")
     mode = PROMPT_MODES[args.prompt_mode]
-    prompts = [fb.prompt_texts(item, mode) for item in items]
+    prompts = [_module(args).prompt_texts(item, mode) for item in items]
     flat = [p[version] for p in prompts for version in ("old", "new")]
     replies = _generate(backend, flat, args.batch_size, seed)
     programs = [extract_program(reply) for reply in replies]
@@ -465,7 +491,8 @@ def compare(
 
     # Paired family-clustered bootstrap of the primary endpoint difference.
     families = sorted(deltas)
-    rng = random.Random(f"{fb.SUITE}|paired-bootstrap")
+    suite_name = seal.get("manifest", seal).get("suite", seal["suite_sha256"])
+    rng = random.Random(f"{suite_name}|paired-bootstrap")
     by_family = defaultdict(list)
     for key in keys:
         by_family[tuned_by[key]["family"]].append(key)
@@ -529,7 +556,7 @@ def main(argv=None) -> int:
         enable_prefix_caching=not args.no_prefix_caching,
     )
     metrics = {
-        "suite": fb.SUITE, "generator_version": fb.GENERATOR_VERSION, "suite_seal": seal,
+        "suite": _module(args).SUITE, "generator_version": _module(args).GENERATOR_VERSION, "suite_seal": seal,
         "primary_endpoint": "pooled macro_b1_by_stratum over the listed seeds (equal stratum weights)",
         "primary_endpoint_valid": len(invalid_reasons) == 0,
         "primary_endpoint_invalid_reasons": invalid_reasons,

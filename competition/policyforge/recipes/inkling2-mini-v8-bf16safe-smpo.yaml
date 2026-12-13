@@ -58,7 +58,7 @@ output_dir: checkpoints/inkling2-mini-v8-bf16safe-smpo
 save_strategy: steps
 save_steps: 40
 save_only_model: true
-save_total_limit: 3
+save_total_limit: 4
 eval_strategy: "no"
 generate_eval_examples: false
 logging_steps: 1

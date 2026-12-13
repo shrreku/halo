@@ -3,8 +3,6 @@ track: ft-nemotron
 partner_tracks:
 - modal
 - nebius
-- openrouter
-- firecrawl
 - baseten
 title: "PolicyForge: execution-verified policy compilation with Nemotron-3.5-Lightning-30B-A3B via clean Halo SFT-first + SMPO"
 description: >-
@@ -83,10 +81,10 @@ finetune:
   post: "TODO-FINAL [PENDING_FINAL_LOCK] public X post URL linking to the public writeup"
 partner:
   used: >-
-    Modal (Halo Nemotron-3.5-Lightning 1xH200/RTX-6000-PRO SFT/SMPO smokes, training, and matched
-    offline vLLM evaluations), Nebius Token Factory (C1-verified open-weight teacher programs),
-    Baseten (open-weight teacher inference), OpenRouter (open-weight teacher breadth), and
-    Firecrawl (public-sector policy sourcing, facts-only derivatives retained, NYPL withheld).
+    Modal (Halo Nemotron-3.5-Lightning E1-SFT s303 training and initial evaluation),
+    Nebius Token Factory (inherited C1-verified open-weight teacher programs), and
+    Baseten (inherited open-weight teacher inference). Draft pending s101 replication
+    and matched Check #8 evaluation.
   url: "TODO-FINAL [PENDING_FINAL_LOCK] public writeup URL on Hugging Face Space or Lovable"
   video: ''
 final_review: false
@@ -122,6 +120,7 @@ extra:
   model_revision: "a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
   training_image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
+  trajectories_opt_out: "true"
   eval_command_hopper_fallback: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-nemotron --arm both --suite core --seeds 303 101 202 --engine transformers"
   blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
   fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"

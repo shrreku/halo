@@ -3,8 +3,6 @@ track: ft-gpt-oss
 partner_tracks:
 - modal
 - nebius
-- openrouter
-- firecrawl
 - baseten
 title: "PolicyForge: Harmony-native execution-verified policy compilation with GPT-OSS-20B via Halo SMPO (M1-3)"
 description: >-
@@ -82,9 +80,9 @@ finetune:
 partner:
   used: >-
     Modal (Halo M1-3 Expert+Attention LoRA smokes, 2-seed SMPO training, BF16 streaming merge,
-    and matched offline vLLM evaluations), Nebius Token Factory (C1-verified open-weight teacher
-    programs), Baseten (open-weight teacher inference), OpenRouter (open-weight teacher breadth),
-    and Firecrawl (public-sector policy sourcing, facts-only derivatives retained, NYPL withheld).
+    and matched offline vLLM evaluations), Nebius Token Factory (inherited C1-verified
+    open-weight teacher programs in Variant B ancestor), Baseten (inherited open-weight
+    teacher inference), and Vast.ai (official Check #8 3-seed matched release evaluation).
   url: "TODO-FINAL [PENDING_FINAL_LOCK] public writeup URL on Hugging Face Space or Lovable"
   video: ''
 final_review: false
@@ -126,6 +124,7 @@ extra:
   training_template_sha256: "97d8eb4c38da1c074efa6c2b18228af2894373a26f62d39727174d47bf3ab02d"
   training_image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
+  trajectories_opt_out: "true"
   eval_command_hopper_fallback: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-gpt-oss --arm both --suite core --seeds 303 101 202 --engine transformers"
   blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
   fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"

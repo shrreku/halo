@@ -7,13 +7,13 @@
   "adapter": {
     "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public GPT-OSS-20B M1-3 checkpoint Hub repo",
     "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char checkpoint revision",
-    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] adapter_model.safetensors or merge_manifest.json SHA-256"
+    "sha256": "941169ab26f0300c66e6ab78f27ee2c568c6a2f1a65ec9fb0ee76aa03bc4a916"
   },
   "training": {
     "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld M1-3 Variant D Hub dataset ID",
     "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
     "file": "variant_d_harmony_native.jsonl",
-    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] exact training JSONL SHA-256"
+    "sha256": "b71ba8e32622044e936c96982fbc7f1e493fb515cd7fcb1b86e4cddb66f8a7af"
   },
   "template_sha256": "cab74f751780de0e2379bfdd9b1f993cd1d3e24690afcef6ae913d5b75c46dd6"
 }

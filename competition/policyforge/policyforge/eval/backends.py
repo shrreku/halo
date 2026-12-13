@@ -467,6 +467,28 @@ def _vllm_accepts_kwarg(vllm_module, name: str) -> bool:
     )
 
 
+def _is_mistral_common_tokenizer(tokenizer: Any) -> bool:
+    """Detect transformers >=5.x MistralCommonBackend which ignores special tokens in .encode(str)."""
+    return "mistralcommon" in type(tokenizer).__name__.lower()
+
+
+def _maybe_replace_mistral_common_tokenizer(tokenizer: Any, model: Path) -> tuple[Any, bool]:
+    """Swap MistralCommonBackend for PreTrainedTokenizerFast when tokenizer.json is present.
+
+    In transformers 5.x + vLLM 0.32+, Tekken-equipped Ministral-3 checkpoints auto-load
+    MistralCommonBackend, whose apply_chat_template(tokenize=False) + encode(str) emits literal
+    ASCII for [INST], [/INST], [AVAILABLE_TOOLS] and drops [TOOL_CALLS] on decode.
+    """
+    if not _is_mistral_common_tokenizer(tokenizer) or not (model / "tokenizer.json").is_file():
+        return tokenizer, False
+    from transformers import PreTrainedTokenizerFast
+
+    fast = PreTrainedTokenizerFast.from_pretrained(str(model), local_files_only=True, token=False)
+    if _is_mistral_common_tokenizer(fast):
+        return tokenizer, False
+    return fast, True
+
+
 def _configure_nemotron_pad_token(tokenizer) -> None:
     """Prefer `<unk>` (config.json pad_token_id=0) over EOS `<|im_end|>` for Nemotron-H tokenizers."""
     eos_id = getattr(tokenizer, "eos_token_id", None)
@@ -685,6 +707,8 @@ class TransformersBackend(_LocalChat):
         if self.qwen4_moe:
             tok_kwargs["trust_remote_code"] = True
         self.tokenizer = AutoTokenizer.from_pretrained(model, **tok_kwargs)
+        if self.ministral_composite:
+            self.tokenizer, _ = _maybe_replace_mistral_common_tokenizer(self.tokenizer, model)
         _ensure_chat_template(self.tokenizer, model)
         self.tokenizer.padding_side = "left"
         if self.nemotron_h:
@@ -877,6 +901,8 @@ class VLLMBackend(_LocalChat):
             options.update(enable_prefix_caching=False, max_model_len=GPT_OSS_MAX_MODEL_LEN)
             if os.environ.get("PF_GPTOSS_LORA") == "1":
                 options.update(enable_lora=True, max_lora_rank=GPT_OSS_MAX_LORA_RANK)
+        if self.ministral_composite and (model / "tokenizer.json").is_file() and _vllm_accepts_kwarg(vllm, "tokenizer_mode"):
+            options["tokenizer_mode"] = "hf"
         if family in ("gemma4", "qwen4_moe") and _vllm_accepts_kwarg(vllm, "language_model_only"):
             options["language_model_only"] = True
         if self.nemotron_h and _vllm_accepts_kwarg(vllm, "mamba_ssm_cache_dtype"):
@@ -909,6 +935,7 @@ class VLLMBackend(_LocalChat):
             model=str(model), tokenizer=str(model), trust_remote_code=self.qwen4_moe, **options
         )
         self.tokenizer = self.weights.get_tokenizer()
+        self._ministral_hf_detokenize = False
         if (self.ministral_composite or self.muse_glimmer or self.gemma4 or self.nemotron_h
                 or self.inkling2_loop or self.qwen4_moe) and (
             not hasattr(self.tokenizer, "apply_chat_template")
@@ -920,6 +947,10 @@ class VLLMBackend(_LocalChat):
             if self.qwen4_moe:
                 tok_kwargs["trust_remote_code"] = True
             self.tokenizer = AutoTokenizer.from_pretrained(str(model), **tok_kwargs)
+        if self.ministral_composite:
+            self.tokenizer, self._ministral_hf_detokenize = _maybe_replace_mistral_common_tokenizer(
+                self.tokenizer, model
+            )
         _ensure_chat_template(self.tokenizer, model)
         if self.nemotron_h:
             _configure_nemotron_pad_token(self.tokenizer)
@@ -967,6 +998,15 @@ class VLLMBackend(_LocalChat):
         results = self.weights.generate(requests, params, lora_request=self.lora_request, use_tqdm=False)
         outputs = [result.outputs[0] for result in results]
         self.replies_at_token_limit += sum(len(result.token_ids) >= self.max_new_tokens for result in outputs)
+        if getattr(self, "_ministral_hf_detokenize", False):
+            return [
+                self.tokenizer.decode(
+                    list(result.token_ids),
+                    skip_special_tokens=not preserve_tools,
+                    clean_up_tokenization_spaces=False,
+                )
+                for result in outputs
+            ]
         if preserve_tools:
             return [result.text for result in outputs]
         if self.gpt_oss:

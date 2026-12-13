@@ -495,7 +495,17 @@ def _merged_metrics(record: CandidateRecord) -> dict[str, Any]:
             combined_b6_mean = float(metrics["b6_mean"])
 
         is_summary = name.strip().lower() in _SUMMARY_RECEIPT_NAMES
+        # Historical periodic probes share the adjudicated output field with
+        # statutes. Preserve the recorded metrics and hash checks, but keep
+        # these diagnostic scores out of the statutes mean.
+        path = Path(ref["path"])
+        periodic = any(
+            label.lower().replace("_", "-") == "periodic-probe-48"
+            for label in (name, path.parent.name, path.stem)
+        )
         for k, v in metrics.items():
+            if periodic and k == "real_statutes_b1":
+                continue
             if k == "b6_mean" or k in ("b6_ifeval", "b6_gsm8k", "b6_mmlu_pro"):
                 continue
             if k in per_receipt_scalars and v is not None:

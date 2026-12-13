@@ -30,6 +30,7 @@ VALID_TRACKS: frozenset[str] = frozenset({
     "ft-hf",
     "ft-gpt-oss",
     "ft-gemma",
+    "ft-nemotron",
     "ft-inkling",
     "common",
 })

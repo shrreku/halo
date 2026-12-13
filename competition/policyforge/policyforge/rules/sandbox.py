@@ -40,6 +40,7 @@ class RuleResult:
     outputs: list
     case_errors: list = field(default_factory=list)
     error: str | None = None
+    line_traces: list[list[int]] | None = None
 
 
 def validate(source: str) -> ast.Module:
@@ -79,14 +80,27 @@ def validate(source: str) -> ast.Module:
     return tree
 
 
-def run_rule(source: str, cases: list[dict], per_case_seconds: float = 0.5, total_seconds: float = 20.0) -> RuleResult:
+def run_rule(
+    source: str,
+    cases: list[dict],
+    per_case_seconds: float = 0.5,
+    total_seconds: float = 20.0,
+    trace_lines: bool = False,
+) -> RuleResult:
     """Run decide(case) on every case in an isolated interpreter. Never raises for rule faults."""
     try:
         validate(source)
     except RuleError as error:
         return RuleResult(ok=False, outputs=[None] * len(cases), case_errors=[str(error)] * len(cases), error=str(error))
-    payload = json.dumps({"source": source, "cases": cases, "per_case_seconds": per_case_seconds,
-                          "safe_builtins": SAFE_BUILTINS})
+    request: dict[str, object] = {
+        "source": source,
+        "cases": cases,
+        "per_case_seconds": per_case_seconds,
+        "safe_builtins": SAFE_BUILTINS,
+    }
+    if trace_lines:
+        request["trace_lines"] = True
+    payload = json.dumps(request)
     try:
         completed = subprocess.run([sys.executable, "-I", "-S", str(RUNNER)], input=payload, text=True,
                                    capture_output=True, timeout=total_seconds)
@@ -101,4 +115,9 @@ def run_rule(source: str, cases: list[dict], per_case_seconds: float = 0.5, tota
     if report.get("error"):
         return RuleResult(ok=False, outputs=[None] * len(cases), case_errors=[report["error"]] * len(cases),
                           error=report["error"])
-    return RuleResult(ok=True, outputs=report["outputs"], case_errors=report["errors"])
+    return RuleResult(
+        ok=True,
+        outputs=report["outputs"],
+        case_errors=report["errors"],
+        line_traces=report.get("line_traces") if trace_lines else None,
+    )

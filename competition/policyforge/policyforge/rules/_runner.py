@@ -43,8 +43,20 @@ def main() -> None:
         print(json.dumps({"error": f"load failed: {type(error).__name__}: {error}"}))
         return
     signal.signal(signal.SIGALRM, _on_alarm)
+    trace_lines = bool(payload.get("trace_lines", False))
     outputs, errors = [], []
+    line_traces: list[list[int]] = []
     for case in cases:
+        executed: set[int] = set()
+        if trace_lines:
+            def _tracer(frame, event, arg, _executed=executed):
+                if frame.f_code.co_filename == "<rule>":
+                    if event == "line":
+                        _executed.add(frame.f_lineno)
+                    return _tracer
+                return None
+
+            sys.settrace(_tracer)
         signal.setitimer(signal.ITIMER_REAL, per_case)
         try:
             value = decide(dict(case))
@@ -65,7 +77,15 @@ def main() -> None:
             signal.setitimer(signal.ITIMER_REAL, 0)
             outputs.append(None)
             errors.append(f"{type(error).__name__}: {error}")
-    print(json.dumps({"outputs": outputs, "errors": errors}))
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            if trace_lines:
+                sys.settrace(None)
+                line_traces.append(sorted(executed))
+    result = {"outputs": outputs, "errors": errors}
+    if trace_lines:
+        result["line_traces"] = line_traces
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

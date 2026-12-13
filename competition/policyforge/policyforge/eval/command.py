@@ -231,6 +231,9 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, ImportError, KeyError) as error:
         parser.error(str(error))
 
+    thinking_enabled = bool(getattr(backend, "nemotron_thinking_enabled", False))
+    if thinking_enabled and hasattr(backend, "reset_thinking_telemetry"):
+        backend.reset_thinking_telemetry()
     args.out.mkdir(parents=True, exist_ok=True)
     b1, b6, capped = {}, {}, {}
     policy_slices = {"b1": prepared, "b1_adjudicated": adjudicated, "b1_rewritten_dev": rewritten_dev,
@@ -272,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
         "adapter_sha256": adapter_sha,
         **backend.template_fingerprint,
         "generation": {"engine": backend.engine, "do_sample": False, "max_new_tokens": args.max_new_tokens,
-                       "batch_size": args.batch_size, "enable_thinking": False, "prompt_mode": args.prompt_mode,
+                       "batch_size": args.batch_size, "enable_thinking": thinking_enabled, "prompt_mode": args.prompt_mode,
                        "replies_at_token_limit": backend.replies_at_token_limit},
         "replies_at_token_limit_by_slice": capped,
         "commit": _commit(),
@@ -287,6 +290,8 @@ def main(argv: list[str] | None = None) -> int:
         metrics.update(b6_slice=args.b6_slice, b6_offset=args.b6_offset)
     if args.no_prefix_caching:
         metrics["generation"]["enable_prefix_caching"] = False
+    if thinking_enabled and hasattr(backend, "thinking_telemetry"):
+        metrics["thinking_telemetry"] = backend.thinking_telemetry()
     with (args.out / "metrics.json").open("x", encoding="utf-8") as output:
         json.dump(metrics, output, indent=2, allow_nan=False)
         output.write("\n")

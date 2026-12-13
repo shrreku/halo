@@ -143,6 +143,19 @@ def _forward_logits(model: Any, input_ids: Any, attention_mask: Any | None = Non
     return out.logits if hasattr(out, "logits") else out
 
 
+def anchor_scale(trainer: Any) -> int:
+    default = getattr(getattr(trainer, "args", None), "gradient_accumulation_steps", 1)
+    current = getattr(trainer, "current_gradient_accumulation_steps", None) or default
+    return min(trainer.anchor_every_n_steps, max(1, current))
+
+
+def clamp_ref_logps(ref_logps, policy_logps, max_log_ratio=5.0, *, detach_ceiling: bool = True):
+    import torch
+    base = policy_logps.detach() if detach_ceiling else policy_logps
+    ceiling = base + max_log_ratio
+    return torch.minimum(ref_logps, ceiling), ref_logps > ceiling
+
+
 def generalized_jsd_from_logits(
     student_logits: Any,
     base_logits: Any,
@@ -150,6 +163,7 @@ def generalized_jsd_from_logits(
     *,
     jsd_beta: float = 0.5,
     temperature: float = 1.0,
+    chunk_size: int = 128,
 ) -> Any:
     """Compute masked token-mean generalized JSD in fp32 from aligned student and base logits.
 
@@ -183,31 +197,40 @@ def generalized_jsd_from_logits(
             f"response_mask width {mask_len} does not align with logits sequence length {seq_len}"
         )
 
-    if not bool(s_mask.any()):
-        # Keep autograd graph attached with exact 0.0 so backward never breaks on an empty mask.
-        return student_logits.sum() * 0.0
+    from torch.utils.checkpoint import checkpoint
 
-    s_rows = s_logits[s_mask].float()
-    b_rows = b_logits[s_mask].detach().float()
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be positive")
+    rows, cols = s_mask.nonzero(as_tuple=True)
+    if not rows.numel():
+        return student_logits[..., :0].sum()
 
-    p_log = F.log_softmax(s_rows / temperature, dim=-1)
-    q_log = F.log_softmax(b_rows / temperature, dim=-1)
+    # Recompute each chunk in backward so autograd never retains full fp32 distributions.
+    def chunk(r, c):
+        s_rows = s_logits[r, c].float().clamp_min(-1e4)
+        b_rows = b_logits.detach()[r, c].float().clamp_min(-1e4)
+        p_log = F.log_softmax(s_rows / temperature, dim=-1)
+        q_log = F.log_softmax(b_rows / temperature, dim=-1)
 
-    if jsd_beta == 0.0:
-        per_token = (q_log.exp() * (q_log - p_log)).sum(dim=-1)
-    elif jsd_beta == 1.0:
-        per_token = (p_log.exp() * (p_log - q_log)).sum(dim=-1)
-    else:
-        m_log = torch.logaddexp(
-            q_log + math.log(jsd_beta),
-            p_log + math.log1p(-jsd_beta),
-        )
-        term_q = q_log.exp() * (q_log - m_log)
-        term_p = p_log.exp() * (p_log - m_log)
-        per_token = (jsd_beta * term_q + (1.0 - jsd_beta) * term_p).sum(dim=-1)
+        if jsd_beta == 0.0:
+            per_token = (q_log.exp() * (q_log - p_log)).sum(dim=-1)
+        elif jsd_beta == 1.0:
+            per_token = (p_log.exp() * (p_log - q_log)).sum(dim=-1)
+        else:
+            m_log = torch.logaddexp(
+                q_log + math.log(jsd_beta),
+                p_log + math.log1p(-jsd_beta),
+            )
+            term_q = q_log.exp() * (q_log - m_log)
+            term_p = p_log.exp() * (p_log - m_log)
+            per_token = (jsd_beta * term_q + (1.0 - jsd_beta) * term_p).sum(dim=-1)
 
-    per_token = per_token.clamp_min(0.0) * (temperature**2)
-    return per_token.mean()
+        per_token = per_token.clamp_min(0.0) * (temperature**2)
+        return per_token.sum()
+
+    return sum(checkpoint(chunk, r, c, use_reentrant=False)
+               for r, c in zip(rows.split(chunk_size), cols.split(chunk_size))) / rows.numel()
+
 
 
 def compute_lora_anchor_jsd(
@@ -218,6 +241,7 @@ def compute_lora_anchor_jsd(
     *,
     jsd_beta: float = 0.5,
     temperature: float = 1.0,
+    chunk_size: int = 128,
 ) -> Any:
     """Method 3: 0-VRAM base-logit Anchor-KL via ``unwrapped.disable_adapter()``.
 
@@ -229,8 +253,13 @@ def compute_lora_anchor_jsd(
 
     peft_model = unwrap_for_adapter_toggle(model)
     student_logits = _forward_logits(model, input_ids, attention_mask)
-    with torch.no_grad(), peft_model.disable_adapter():
-        base_logits = _forward_logits(model, input_ids, attention_mask)
+    training = model.training
+    try:
+        model.eval()
+        with torch.no_grad(), peft_model.disable_adapter():
+            base_logits = _forward_logits(model, input_ids, attention_mask)
+    finally:
+        model.train(training)
 
     return generalized_jsd_from_logits(
         student_logits,
@@ -238,6 +267,7 @@ def compute_lora_anchor_jsd(
         response_mask,
         jsd_beta=jsd_beta,
         temperature=temperature,
+        chunk_size=chunk_size,
     )
 
 
@@ -299,9 +329,15 @@ class AnchorBatchCycler:
             ids = list(p_ids) + list(c_ids)
             resp = [0] * len(p_ids) + [1] * len(c_ids)
         elif "messages" in row and hasattr(tok, "apply_chat_template"):
-            rendered = tok.apply_chat_template(row["messages"], tokenize=False, add_generation_prompt=False)
+            msgs = row["messages"]
+            rendered = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=False)
             ids = list(tok(rendered, add_special_tokens=False)["input_ids"])
-            resp = [1] * len(ids)
+            if len(msgs) >= 2 and msgs[-1].get("role") == "assistant":
+                prefix = tok.apply_chat_template(msgs[:-1], tokenize=False, add_generation_prompt=True)
+                p_len = min(len(tok(prefix, add_special_tokens=False)["input_ids"]), len(ids))
+                resp = [0] * p_len + [1] * (len(ids) - p_len)
+            else:
+                resp = [1] * len(ids)
         elif "text" in row:
             ids = list(tok(str(row["text"]), add_special_tokens=False)["input_ids"])
             resp = [1] * len(ids)

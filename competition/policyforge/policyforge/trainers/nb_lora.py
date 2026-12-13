@@ -522,9 +522,44 @@ class NBLoRAProjectionCallback(_BaseTrainerCallback):
             self.project(model)
         return control
 
-    def on_step_end(self, args: Any, state: Any, control: Any, model: Any = None, **kwargs: Any) -> Any:
+    def _project_optimizer_momentum(self, target: Any, optimizer: Any) -> None:
+        if optimizer is None or not hasattr(optimizer, "state"):
+            return
+        import torch
+
+        with torch.no_grad():
+            for mod_name, module in target.named_modules():
+                basis_key = self._match_basis_key(mod_name)
+                if basis_key is None or not hasattr(module, "lora_A"):
+                    continue
+                q_mat = self.basis_by_module[basis_key]
+                lora_a_container = getattr(module, "lora_A")
+                if not hasattr(lora_a_container, "items"):
+                    continue
+                for aname, lin in lora_a_container.items():
+                    if self.adapter_name is not None and aname != self.adapter_name:
+                        continue
+                    param = getattr(lin, "weight", None)
+                    if param is None:
+                        continue
+                    st = optimizer.state.get(param)
+                    if isinstance(st, dict) and "exp_avg" in st and st["exp_avg"] is not None:
+                        m = st["exp_avg"]
+                        q = q_mat.to(device=m.device, dtype=torch.float32)
+                        mf = m.float()
+                        mf.sub_((mf @ q) @ q.T)
+                        m.copy_(mf.to(dtype=m.dtype))
+
+    def _match_basis_key(self, mod_name: str) -> str | None:
+        if mod_name in self.basis_by_module:
+            return mod_name
+        stripped = mod_name.removeprefix("base_model.model.")
+        return stripped if stripped in self.basis_by_module else None
+
+    def on_step_end(self, args: Any, state: Any, control: Any, model: Any = None, optimizer: Any = None, **kwargs: Any) -> Any:
         if self.project_on_step_end:
             self.project(model)
+            self._project_optimizer_momentum(model if model is not None else self._model, optimizer)
         return control
 
     def on_save(self, args: Any, state: Any, control: Any, model: Any = None, **kwargs: Any) -> Any:

@@ -19,6 +19,8 @@ from typing import Any, Literal
 
 from .anchor_kl import (
     AnchorBatchCycler,
+    anchor_scale,
+    clamp_ref_logps,
     compute_lora_anchor_jsd,
     unwrap_for_adapter_toggle,
 )
@@ -60,6 +62,13 @@ def compute_diff_token_weights(
         for j in range(j1, j2):
             r_weights[j] = w
 
+    edits = [op for op in matcher.get_opcodes() if op[0] != "equal"]
+    for weights, start, end in ((c_weights, 1, 2), (r_weights, 3, 4)):
+        if edits and all(op[start] == op[end] for op in edits):
+            for op in edits:
+                pos = op[start]
+                for i in range(max(0, pos - 3), min(len(weights), pos + 3)):
+                    weights[i] = diff_weight
     return c_weights, r_weights
 
 
@@ -78,14 +87,15 @@ def _apply_margin_loss(scaled: Any, loss_type: str) -> Any:
     raise ValueError(f"Unknown SMPO loss_type {loss_type!r}; expected one of {SMPO_LOSS_TYPES}")
 
 
-def _k3_kl_mean(logps: Any, ref_logps: Any, mask: Any, clamp: float = 20.0) -> Any:
+def _k3_kl_mean(logps: Any, ref_logps: Any, mask: Any, clamp: float = 5.0) -> Any:
     import torch
 
-    diff = (ref_logps.detach().float() - logps.float()).clamp(-clamp, clamp)
+    ref, capped = clamp_ref_logps(ref_logps.detach().float(), logps.float(), clamp)
+    diff = ref - logps.float()
     per_tok_kl = torch.exp(diff) - diff - 1.0
     mask_f = mask.float()
     denom = mask_f.sum().clamp_min(1.0)
-    return (per_tok_kl * mask_f).sum() / denom
+    return (per_tok_kl * mask_f).sum() / denom, (capped * mask_f).sum(), mask_f.sum()
 
 
 def diff_kl_smpo_loss(
@@ -100,13 +110,18 @@ def diff_kl_smpo_loss(
     margin: float,
     sft_diff_coef: float = 0.25,
     ref_kl_coef: float = 0.05,
+    chosen_ref_kl_weight: float = 1.0,
+    rejected_ref_kl_weight: float = 1.0,
     ref_chosen_logps: Any | None = None,
     ref_rejected_logps: Any | None = None,
     loss_type: str = "smooth_lower_bound",
     unclipped_chosen_logps: Any | None = None,
+    unclipped_rejected_logps: Any | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Compute diff-localized SMPO margin loss + localized chosen diff-NLL + LoRA reference k3 KL.
 
+    The pure helper keeps equal weights for compatibility. The v2 trainer defaults to 1.0 chosen
+    and 0.25 rejected, with a fixed denominator so zeroing a side never amplifies the other.
     Returns ``(total_loss, metrics)`` where ``metrics`` holds detached diagnostic tensors.
     """
     import torch
@@ -120,6 +135,8 @@ def diff_kl_smpo_loss(
     if not math.isfinite(ref_kl_coef) or ref_kl_coef < 0.0:
         raise ValueError(f"ref_kl_coef must be finite and >= 0, got {ref_kl_coef}")
 
+    if any(not math.isfinite(w) or w < 0 for w in (chosen_ref_kl_weight, rejected_ref_kl_weight)):
+        raise ValueError("reference KL weights must be finite and nonnegative")
     c_logps = chosen_logps.float()
     r_logps = rejected_logps.float()
     c_mask = chosen_mask.float()
@@ -151,14 +168,24 @@ def diff_kl_smpo_loss(
     diff_nll = ((-c_nll_logps) * c_eff).sum(dim=-1) / c_denom
     sft_loss = _safe_mean(diff_nll)
 
+    # Reference k3 KL must compare raw unclipped policy logprobs against raw reference logprobs
+    # so clamped margin logprobs never induce spurious KL penalties or dead gradients at parity.
+    r_kl_logps = r_logps if unclipped_rejected_logps is None else unclipped_rejected_logps.float()
     ref_kl = torch.zeros((), dtype=torch.float32, device=c_logps.device)
+    clamp_frac = ref_kl
     if ref_kl_coef > 0.0 and c_logps.numel() > 0 and (ref_chosen_logps is not None or ref_rejected_logps is not None):
         kl_terms = []
+        weights = []
         if ref_chosen_logps is not None:
-            kl_terms.append(_k3_kl_mean(c_logps, ref_chosen_logps, c_mask))
+            weights.append(chosen_ref_kl_weight)
+            kl_terms.append(_k3_kl_mean(c_nll_logps, ref_chosen_logps, c_mask))
         if ref_rejected_logps is not None:
-            kl_terms.append(_k3_kl_mean(r_logps, ref_rejected_logps, r_mask))
-        ref_kl = sum(kl_terms) / float(len(kl_terms))
+            weights.append(rejected_ref_kl_weight)
+            kl_terms.append(_k3_kl_mean(r_kl_logps, ref_rejected_logps, r_mask))
+        terms, capped, counts = zip(*kl_terms)
+        total_w = sum(weights)
+        ref_kl = sum(w * term for w, term in zip(weights, terms)) / (total_w if total_w > 0 else len(terms))
+        clamp_frac = sum(capped) / sum(counts).clamp_min(1)
 
     total_loss = margin_loss + sft_diff_coef * sft_loss + ref_kl_coef * ref_kl
 
@@ -174,6 +201,7 @@ def diff_kl_smpo_loss(
         "margin_loss": margin_loss.detach(),
         "sft_loss/chosen": sft_loss.detach(),
         "ref_kl": ref_kl.detach(),
+        "kl_clamp_frac": clamp_frac.detach(),
     }
     return total_loss, metrics
 
@@ -288,6 +316,8 @@ def build_diff_kl_smpo_trainer_cls(base_cls: type) -> type:
             shared_weight: float = 0.05,
             sft_diff_coef: float = 0.25,
             ref_kl_coef: float = 0.05,
+            chosen_ref_kl_weight: float = 1.0,
+            rejected_ref_kl_weight: float = 0.25,
             anchor_dataset: Any = None,
             anchor_kl_coef: float = 0.0,
             anchor_jsd_beta: float = 0.5,
@@ -307,6 +337,8 @@ def build_diff_kl_smpo_trainer_cls(base_cls: type) -> type:
             if not math.isfinite(anchor_kl_coef) or anchor_kl_coef < 0.0:
                 raise ValueError(f"anchor_kl_coef must be finite and >= 0, got {anchor_kl_coef}")
 
+            self.chosen_ref_kl_weight = chosen_ref_kl_weight
+            self.rejected_ref_kl_weight = rejected_ref_kl_weight
             self.diff_weight = float(diff_weight)
             self.shared_weight = float(shared_weight)
             self.sft_diff_coef = float(sft_diff_coef)
@@ -396,23 +428,13 @@ def build_diff_kl_smpo_trainer_cls(base_cls: type) -> type:
 
             logits = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False, **vision_inputs).logits
             per_token_logps, loss_mask = _next_token_logps_and_mask(logits, labels, chunk_start)
+            del logits
             per_token_logps = per_token_logps.masked_fill(~loss_mask, 0.0)
             unclipped_chosen_logps = per_token_logps[:num_chosen]
+            unclipped_rejected_logps = per_token_logps[num_chosen:]
 
-            # Honor stock SMPO log-prob clipping (lower/upper_clip_percentile, min_log_prob) on margin term.
-            if hasattr(self.objective, "clip_log_probs"):
-                row_is_chosen = torch.arange(per_token_logps.size(0), device=per_token_logps.device) < num_chosen
-                clipped_logps = self.objective.clip_log_probs(
-                    per_token_logps, loss_mask, row_is_chosen.unsqueeze(1), cp_config
-                )
-            else:
-                clipped_logps = per_token_logps
-
-            chosen_logps = clipped_logps[:num_chosen]
-            rejected_logps = clipped_logps[num_chosen:]
             chosen_mask = loss_mask[:num_chosen]
             rejected_mask = loss_mask[num_chosen:]
-
             chosen_weights, rejected_weights = _scatter_pair_diff_weights(
                 batch,
                 chosen_mask,
@@ -421,18 +443,41 @@ def build_diff_kl_smpo_trainer_cls(base_cls: type) -> type:
                 shared_weight=self.shared_weight,
             )
 
+            # Honor stock SMPO log-prob clipping on shared boilerplate, but keep surgical diff tokens
+            # unclipped so lower_clip_percentile never zeroes out the ~5% diff-token gradient.
+            if hasattr(self.objective, "clip_log_probs"):
+                row_is_chosen = torch.arange(per_token_logps.size(0), device=per_token_logps.device) < num_chosen
+                clipped_logps = self.objective.clip_log_probs(
+                    per_token_logps, loss_mask, row_is_chosen.unsqueeze(1), cp_config
+                )
+                is_diff = torch.cat(
+                    [chosen_weights > self.shared_weight, rejected_weights > self.shared_weight], dim=0
+                )
+                clipped_logps = torch.where(is_diff, per_token_logps, clipped_logps)
+            else:
+                clipped_logps = per_token_logps
+
+            chosen_logps = clipped_logps[:num_chosen]
+            rejected_logps = clipped_logps[num_chosen:]
+
             ref_chosen_logps = None
             ref_rejected_logps = None
             if self.ref_kl_coef > 0.0:
                 peft_model = unwrap_for_adapter_toggle(model)
-                with torch.no_grad(), peft_model.disable_adapter():
-                    ref_logits = model(
-                        input_ids=input_ids,
-                        attention_mask=attention_mask,
-                        use_cache=False,
-                        **vision_inputs,
-                    ).logits
+                was_training = model.training
+                model.eval()
+                try:
+                    with torch.no_grad(), peft_model.disable_adapter():
+                        ref_logits = model(
+                            input_ids=input_ids,
+                            attention_mask=attention_mask,
+                            use_cache=False,
+                            **vision_inputs,
+                        ).logits
+                finally:
+                    model.train(was_training)
                 ref_logps, _ = _next_token_logps_and_mask(ref_logits, labels, chunk_start)
+                del ref_logits
                 ref_logps = ref_logps.masked_fill(~loss_mask, 0.0)
                 ref_chosen_logps = ref_logps[:num_chosen]
                 ref_rejected_logps = ref_logps[num_chosen:]
@@ -453,10 +498,13 @@ def build_diff_kl_smpo_trainer_cls(base_cls: type) -> type:
                 margin=float(current_margin),
                 sft_diff_coef=self.sft_diff_coef,
                 ref_kl_coef=self.ref_kl_coef,
+                chosen_ref_kl_weight=self.chosen_ref_kl_weight,
+                rejected_ref_kl_weight=self.rejected_ref_kl_weight,
                 ref_chosen_logps=None if ref_chosen_logps is None else ref_chosen_logps[:kept],
                 ref_rejected_logps=None if ref_rejected_logps is None else ref_rejected_logps[:kept],
                 loss_type=loss_type,
                 unclipped_chosen_logps=unclipped_chosen_logps[:kept],
+                unclipped_rejected_logps=unclipped_rejected_logps[:kept],
             )
 
             if self.anchor_kl_coef > 0.0 and self._anchor_cycler is not None and train_eval == "train":
@@ -471,7 +519,7 @@ def build_diff_kl_smpo_trainer_cls(base_cls: type) -> type:
                         jsd_beta=self.anchor_jsd_beta,
                         temperature=self.anchor_temperature,
                     )
-                    total_loss = total_loss + self.anchor_kl_coef * anchor_loss
+                    total_loss = total_loss + anchor_scale(self) * self.anchor_kl_coef * anchor_loss
                     metrics["anchor_jsd"] = anchor_loss.detach()
 
             # Build [num_chosen, 2] detached rewards matching Halo SMPOTrainer.prediction_step contract.

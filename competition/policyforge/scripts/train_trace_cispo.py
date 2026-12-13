@@ -119,6 +119,30 @@ class TraceCISPOScriptArguments(OfflineGRPOScriptArguments):
     anchor_temperature: float = field(default=1.0, metadata={"help": "Temperature for Anchor-KL JSD."})
     anchor_every_n_steps: int = field(default=1, metadata={"help": "Run Anchor-KL every N micro-steps."})
     anchor_batch_size: int = field(default=1, metadata={"help": "Per-device micro-batch size for Anchor-KL."})
+    opsm_kl_threshold: float | None = field(
+        default=None,
+        metadata={"help": "Optional OPSM KL threshold (e.g., 0.05) masking off-policy negative rows."},
+    )
+    isr_veto_min: float | None = field(
+        default=None,
+        metadata={"help": "Optional minimum IS-ratio veto threshold (e.g., 1e-4)."},
+    )
+    luffy_beta: float = field(
+        default=0.0,
+        metadata={"help": "Optional LUFFY policy-shaping beta (e.g., 0.1) for off-policy injected rows."},
+    )
+    scale_kl_by_token_weights: bool = field(
+        default=False,
+        metadata={"help": "Scale per-token KL by token_weights to preserve local trust region."},
+    )
+    use_nora_init: bool = field(
+        default=False,
+        metadata={"help": "Apply NoRA unit-norm row initialization to trainable lora_A matrices."},
+    )
+    lora_ema_decay: float = field(
+        default=0.0,
+        metadata={"help": "Optional LoRA-EMA decay in (0, 1) (e.g., 0.95); 0 disables EMA."},
+    )
 
     def _validate_fields(self) -> None:
         super()._validate_fields()
@@ -374,6 +398,10 @@ def main():
         context,
         **cb_kwargs,
     )
+    if args.lora_ema_decay > 0.0:
+        from policyforge.trainers.callbacks import LoRAEMACallback
+
+        callbacks = list(callbacks) + [LoRAEMACallback(decay=args.lora_ema_decay, save_ema=True)]
 
     barrier()
 
@@ -405,7 +433,15 @@ def main():
         anchor_temperature=args.anchor_temperature,
         anchor_every_n_steps=args.anchor_every_n_steps,
         anchor_batch_size=args.anchor_batch_size,
+        opsm_kl_threshold=args.opsm_kl_threshold,
+        isr_veto_min=args.isr_veto_min,
+        luffy_beta=args.luffy_beta,
+        scale_kl_by_token_weights=args.scale_kl_by_token_weights,
     )
+    if args.use_nora_init:
+        from policyforge.trainers.nora import apply_nora_unit_norm_init
+
+        apply_nora_unit_norm_init(trainer.model)
     trainer.export_processing_class = export_processor
     run_trainer(
         trainer,

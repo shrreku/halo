@@ -67,6 +67,8 @@ class DiffKLSMPOScriptArguments(SMPOScriptArguments):
     shared_weight: float = field(default=0.05, metadata={"help": "Weight for shared boilerplate tokens."})
     sft_diff_coef: float = field(default=0.25, metadata={"help": "Coefficient for localized chosen diff-NLL term."})
     ref_kl_coef: float = field(default=0.05, metadata={"help": "Coefficient for 0-VRAM disable_adapter() reference KL."})
+    chosen_ref_kl_weight: float = field(default=1.0, metadata={"help": "Relative ref-KL weight on chosen tokens."})
+    rejected_ref_kl_weight: float = field(default=0.25, metadata={"help": "Relative ref-KL weight on rejected tokens."})
     anchor_dataset: str | None = field(
         default=None,
         metadata={"help": "Optional JSONL/Parquet/HF anchor dataset for interleaved 0-VRAM Base-Logit Anchor-KL."},
@@ -76,6 +78,8 @@ class DiffKLSMPOScriptArguments(SMPOScriptArguments):
     anchor_temperature: float = field(default=1.0, metadata={"help": "Temperature for Anchor-KL JSD."})
     anchor_every_n_steps: int = field(default=1, metadata={"help": "Run Anchor-KL every N micro-steps."})
     anchor_batch_size: int = field(default=1, metadata={"help": "Per-device micro-batch size for Anchor-KL."})
+    use_nora_init: bool = field(default=False, metadata={"help": "Apply NoRA unit-norm row init to trainable lora_A."})
+    lora_ema_decay: float = field(default=0.0, metadata={"help": "Optional LoRA-EMA decay in (0, 1); 0 disables EMA."})
 
     def _validate_fields(self) -> None:
         super()._validate_fields()
@@ -165,6 +169,10 @@ def main():
     callbacks = configure_balancing_and_build_callbacks(
         args, smpo_config, model, context, generate_callback=generate_callback
     )
+    if args.lora_ema_decay > 0.0:
+        from policyforge.trainers.callbacks import LoRAEMACallback
+
+        callbacks = list(callbacks) + [LoRAEMACallback(decay=args.lora_ema_decay, save_ema=True)]
 
     barrier()
 
@@ -182,6 +190,8 @@ def main():
         shared_weight=args.shared_weight,
         sft_diff_coef=args.sft_diff_coef,
         ref_kl_coef=args.ref_kl_coef,
+        chosen_ref_kl_weight=args.chosen_ref_kl_weight,
+        rejected_ref_kl_weight=args.rejected_ref_kl_weight,
         anchor_dataset=anchor_dataset,
         anchor_kl_coef=args.anchor_kl_coef,
         anchor_jsd_beta=args.anchor_jsd_beta,
@@ -189,6 +199,10 @@ def main():
         anchor_every_n_steps=args.anchor_every_n_steps,
         anchor_batch_size=args.anchor_batch_size,
     )
+    if args.use_nora_init:
+        from policyforge.trainers.nora import apply_nora_unit_norm_init
+
+        apply_nora_unit_norm_init(trainer.model)
     run_trainer(
         trainer,
         context,

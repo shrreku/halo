@@ -11,6 +11,7 @@ with ``reference_model=None`` when ``use_lora_disable_adapter_ref=True``:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import functools
 import logging
 import math
@@ -18,6 +19,7 @@ from typing import Any
 
 from .anchor_kl import (
     AnchorBatchCycler,
+    anchor_scale,
     _forward_logits,
     compute_lora_anchor_jsd,
     unwrap_for_adapter_toggle,
@@ -27,6 +29,82 @@ logger = logging.getLogger(__name__)
 
 LABEL_IGNORE_INDEX = -100
 LORA_REF_KL_LOSSES = ("unnormalized_kl", "reverse_kl", "forward_kl", "jensen_shannon")
+
+
+def contrastive_weights(right, wrong):
+    return (right.detach() - wrong.detach()).clamp_min(0)
+
+
+@contextmanager
+def teacher_pass(model, num_passes=None):
+    """Frozen PEFT teacher. Restore both serialized and runtime loop settings on exit."""
+    import torch
+    peft = unwrap_for_adapter_toggle(model)
+    training = model.training
+    changed = []
+
+    def read(obj, key):
+        return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+
+    def write(obj, key, value):
+        if isinstance(obj, dict):
+            obj[key] = value
+        else:
+            setattr(obj, key, value)
+
+    try:
+        model.eval()
+        with torch.no_grad(), peft.disable_adapter():
+            if num_passes is not None:
+                if type(num_passes) is not int or num_passes < 1:
+                    raise ValueError("teacher_num_passes must be a positive integer")
+                config = peft.config
+                text = read(config, "text_config") or config
+                loop = read(text, "loop_config")
+                fields = [(loop, "num_passes"), (text, "loop_num_passes"), (text, "num_passes")]
+                fields.extend((module, name) for module in peft.modules()
+                              for name in ("loop_num_passes", "num_passes") if name in vars(module))
+                found = False
+                for obj, key in fields:
+                    old = read(obj, key)
+                    if old is None:
+                        continue
+                    found = True
+                    if old != num_passes:
+                        write(obj, key, num_passes)
+                        changed.append((obj, key, old))
+                if not found:
+                    raise ValueError("model has no configurable loop depth")
+            yield
+    finally:
+        for obj, key, value in reversed(changed):
+            write(obj, key, value)
+        model.train(training)
+
+
+def _contrastive_opd(trainer, student, labels, right, right_labels, wrong, wrong_labels, confidence):
+    from halo.trainers.distillation.divergences import masked_token_mean, token_divergence
+    from halo.trainers.distillation.self_distillation import _reject_misaligned_responses
+    import torch
+
+    mask = trainer._opd_mask(labels)
+    targets = labels[:, 1:][mask]
+
+    def response(logits, branch_labels):
+        branch_mask = trainer._opd_mask(branch_labels)
+        _reject_misaligned_responses(mask, branch_mask)
+        if not torch.equal(targets, branch_labels[:, 1:][branch_mask]):
+            raise ValueError("CEPO requires identical response tokens")
+        rows = logits[:, :-1][branch_mask]
+        logps = rows.float().log_softmax(-1).gather(1, targets[:, None]).squeeze(1)
+        return rows, logps
+
+    teacher_rows, good = response(right, right_labels)
+    _, bad = response(wrong, wrong_labels)
+    terms = token_divergence(trainer.sdpg_loss_fn, student[:, :-1][mask], teacher_rows,
+                             trainer.sdpg.sdpg_temperature)
+    terms = terms * contrastive_weights(good, bad)
+    return masked_token_mean(terms.new_zeros(mask.shape).masked_scatter(mask, terms), mask, confidence)
 
 
 def _divergence_per_token(
@@ -129,6 +207,8 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
             self,
             *args: Any,
             use_lora_disable_adapter_ref: bool = True,
+            teacher_num_passes: int | None = None,
+            cepo_contrastive: bool = False,
             reference_kl_jsd_beta: float = 0.5,
             anchor_dataset: Any = None,
             anchor_kl_coef: float = 0.0,
@@ -141,6 +221,12 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
             if not math.isfinite(anchor_kl_coef) or anchor_kl_coef < 0.0:
                 raise ValueError(f"anchor_kl_coef must be finite and >= 0, got {anchor_kl_coef}")
 
+            self.teacher_num_passes = teacher_num_passes
+            self.cepo_contrastive = cepo_contrastive
+            custom_teacher = teacher_num_passes is not None or cepo_contrastive
+            self._custom_teacher = custom_teacher
+            if custom_teacher and (kwargs.get("reference_model") is not None or not use_lora_disable_adapter_ref):
+                raise ValueError("custom teacher requires a PEFT student without an external reference")
             self.use_lora_disable_adapter_ref = bool(use_lora_disable_adapter_ref)
             self.reference_kl_jsd_beta = float(reference_kl_jsd_beta)
             self.anchor_kl_coef = float(anchor_kl_coef)
@@ -167,6 +253,9 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
             super().__init__(*args, **kwargs)
 
             self._lora_ref_active = activate_lora_ref
+            if cepo_contrastive:
+                # Contrastive OPD gathers aligned logits for teacher_* and teacher_wrong_*.
+                self.use_chunked_distillation_loss = False
             if activate_lora_ref:
                 # Fail fast at init if the policy model is not a PEFT/LoRA model.
                 unwrap_for_adapter_toggle(self.model)
@@ -210,7 +299,7 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
         def _full_logits_losses(self, model, model_inputs, labels, teacher, real, confidence_weights, reuse):
             import torch
 
-            if not (self._lora_ref_active and self._reference_model is None and self.reference_kl_coef > 0):
+            if not (self._lora_ref_active or self._custom_teacher):
                 return super()._full_logits_losses(
                     model, model_inputs, labels, teacher, real, confidence_weights, reuse
                 )
@@ -229,19 +318,28 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
                 from halo.trainers.distillation.self_distillation import _teacher_inputs
 
                 self._vision_replay = reuse
-                with privileged_teacher_pass(model):
+                with (teacher_pass(model, self.teacher_num_passes) if self._custom_teacher else privileged_teacher_pass(model)):
                     teacher_logits = _split_rows_head(model(**_teacher_inputs(model_inputs, teacher)).logits, real)
+                    if self.cepo_contrastive:
+                        wrong = {k.removeprefix("wrong_"): v for k, v in teacher.items() if k.startswith("wrong_")}
+                        if "labels" not in wrong:
+                            raise ValueError("CEPO needs teacher_wrong_labels and teacher_wrong_input_ids")
+                        wrong_logits = _split_rows_head(model(**_teacher_inputs(model_inputs, wrong)).logits, real)
                 self._vision_replay = False
                 self._vision_cache = None
-                opd_loss = self._response_divergence(
-                    self.sdpg_loss_fn,
-                    student_logits,
-                    self._opd_mask(labels_kept),
-                    teacher_logits,
-                    self._opd_mask(_split_rows_head(teacher["labels"], real)),
-                    confidence_weights if self.confidence_weight_opd else None,
-                )
+                confidence = confidence_weights if self.confidence_weight_opd else None
+                teacher_labels = _split_rows_head(teacher["labels"], real)
+                if self.cepo_contrastive:
+                    opd_loss = _contrastive_opd(self, student_logits, labels_kept, teacher_logits, teacher_labels,
+                                                wrong_logits, _split_rows_head(wrong["labels"], real), confidence)
+                else:
+                    opd_loss = self._response_divergence(
+                        self.sdpg_loss_fn, student_logits, self._opd_mask(labels_kept),
+                        teacher_logits, self._opd_mask(teacher_labels), confidence,
+                    )
 
+            if not self._lora_ref_active:
+                return student_outputs, sft_loss, opd_loss, None
             peft_model = unwrap_for_adapter_toggle(model)
             self._vision_record, self._vision_replay = False, False
             with torch.no_grad(), peft_model.disable_adapter():
@@ -250,7 +348,7 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
             return student_outputs, sft_loss, opd_loss, ref_loss
 
         def _projected_losses(self, model, model_inputs, labels, teacher, real, confidence_weights, reuse):
-            if not (self._lora_ref_active and self._reference_model is None and self.reference_kl_coef > 0):
+            if not (self._lora_ref_active or self._custom_teacher):
                 return super()._projected_losses(
                     model, model_inputs, labels, teacher, real, confidence_weights, reuse
                 )
@@ -306,7 +404,7 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
                     self._opd_mask(labels_kept),
                     confidence_weights if self.confidence_weight_opd else None,
                 )
-            ref_loss = masked_token_mean(per_token(terms[-1]), supervised_kept)
+            ref_loss = masked_token_mean(per_token(terms[-1]), supervised_kept) if self._lora_ref_active else None
             return sft_loss, opd_loss, ref_loss
 
         def _projected_student_terms_with_lora_ref(
@@ -335,32 +433,34 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
             targets = []
             if teacher_inputs is not None:
                 self._vision_replay = reuse
-                with privileged_teacher_pass(model):
+                with (teacher_pass(model, self.teacher_num_passes) if self._custom_teacher else privileged_teacher_pass(model)):
                     teacher_hidden = self._backbone_last_hidden_state(backbone, **teacher_inputs)
-                    teacher_rows = head.head_inputs_at(teacher_hidden, teacher_positions)
+                    teacher_head = modules.student.head.projector()
+                    teacher_rows = teacher_head.head_inputs_at(teacher_hidden, teacher_positions)
                 self._vision_replay = False
                 self._vision_cache = None
-                targets.append(ProjectedTarget(self.sdpg_loss_fn, head.project, teacher_rows))
+                targets.append(ProjectedTarget(self.sdpg_loss_fn, teacher_head.project, teacher_rows))
 
             # Capture unadapted base hidden states + base HeadProjector while FSDP2 holds the head gathered.
-            peft_model = unwrap_for_adapter_toggle(model)
-            self._vision_record, self._vision_replay = False, False
-            with torch.no_grad(), peft_model.disable_adapter():
-                ref_hidden = self._backbone_last_hidden_state(backbone, **model_inputs)
-                ref_head = (
-                    modules.student.head.projector(self._reference_vocab_width)
-                    if self._reference_vocab_width is not None
-                    else modules.student.head.projector()
+            if self._lora_ref_active:
+                peft_model = unwrap_for_adapter_toggle(model)
+                self._vision_record, self._vision_replay = False, False
+                with torch.no_grad(), peft_model.disable_adapter():
+                    ref_hidden = self._backbone_last_hidden_state(backbone, **model_inputs)
+                    ref_head = (
+                        modules.student.head.projector(self._reference_vocab_width)
+                        if self._reference_vocab_width is not None
+                        else modules.student.head.projector()
+                    )
+                    ref_rows = ref_head.head_inputs_at(ref_hidden, positions)
+                targets.append(
+                    ProjectedTarget(
+                        self.reference_kl_loss_fn,
+                        ref_head.project,
+                        ref_rows,
+                        width=self._reference_vocab_width,
+                    )
                 )
-                ref_rows = ref_head.head_inputs_at(ref_hidden, positions)
-            targets.append(
-                ProjectedTarget(
-                    self.reference_kl_loss_fn,
-                    ref_head.project,
-                    ref_rows,
-                    width=self._reference_vocab_width,
-                )
-            )
             return projected_distillation_terms(
                 head.project,
                 student_rows,
@@ -395,8 +495,8 @@ def build_lora_ref_sdpo_trainer_cls(base_cls: type) -> type:
             self._anchor_jsd_buffer.append(float(anchor_loss.detach().item()))
             if return_outputs:
                 loss, outputs = result
-                return loss + self.anchor_kl_coef * anchor_loss, outputs
-            return result + self.anchor_kl_coef * anchor_loss
+                return loss + anchor_scale(self) * self.anchor_kl_coef * anchor_loss, outputs
+            return result + anchor_scale(self) * self.anchor_kl_coef * anchor_loss
 
         def log(self, logs: dict[str, float], start_time: float | None = None) -> None:
             mode = "train" if getattr(getattr(self, "model", None), "training", True) else "eval"

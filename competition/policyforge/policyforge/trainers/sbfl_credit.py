@@ -72,6 +72,9 @@ def compute_ochiai_line_suspiciousness(
 
 
 def _python_fence_matches(text: str) -> list[Any]:
+    # Template terminators may immediately follow the fence. Keep original offsets.
+    import re
+    text = re.sub(r"(?m)(?<=```)<[^\n]*$", lambda m: " " * len(m[0]), text)
     return [m for m in FENCE.finditer(text) if m.group(1).lower() in {"python", "py", ""}]
 
 
@@ -192,6 +195,38 @@ def _overlaps_any(token_span: tuple[int, int], spans: Sequence[tuple[int, int]])
     return any(t_end > s_start and t_start < s_end for s_start, s_end in spans)
 
 
+def _first_statement_change(text, sibling):
+    """Compare statement headers in source order, ignoring nested bodies and prose."""
+    def statements(source):
+        fences = _python_fence_matches(source)
+        body = fences[0].group(2) if fences else source
+        nodes = sorted((n for n in ast.walk(ast.parse(body.strip()))
+                        if isinstance(n, ast.stmt) and not isinstance(n, ast.FunctionDef)),
+                       key=lambda n: (n.lineno, n.col_offset))
+        return [(ast.dump(n.test if isinstance(n, ast.If) else n), n.lineno) for n in nodes]
+
+    try:
+        left, right = statements(text), statements(sibling)
+    except (SyntaxError, ValueError):
+        return []
+    lines = _code_line_spans(text)
+    matcher = difflib.SequenceMatcher(None, [x for x, _ in left], [x for x, _ in right], autojunk=False)
+    for tag, i, _, _, _ in matcher.get_opcodes():
+        if tag != "equal" and left:
+            # Missing clause has no tokens. Credit the preceding branch header.
+            if tag == "insert":
+                prior = [n for _, n in left[:i] if text[slice(*lines[n])].lstrip().startswith(("if ", "elif "))]
+                return [lines[prior[-1] if prior else 1]]
+            return [lines[left[i][1]]]
+    return []
+
+
+def build_egca_v2_weights(completion_text, token_offsets, *, min_weight=0.6, max_weight=1.8, **kwargs):
+    """Bound code weights while keeping all non-code tokens at exactly one."""
+    return build_token_credit_weights(completion_text, token_offsets, min_weight=min_weight,
+                                      max_weight=max_weight, **kwargs)
+
+
 def build_token_credit_weights(
     completion_text: str,
     token_offsets: Sequence[tuple[int, int]],
@@ -206,6 +241,9 @@ def build_token_credit_weights(
     suspicious_threshold: float = 0.5,
     executable: bool | None = None,
     active_mask: Sequence[bool] | None = None,
+    code_only: bool = True,
+    min_weight: float | None = None,
+    max_weight: float | None = None,
 ) -> list[float]:
     """Build per-token 2D credit weights normalized to mean ``1.0`` over active completion tokens.
 
@@ -269,30 +307,42 @@ def build_token_credit_weights(
                     if score >= suspicious_threshold and int(lineno) in line_spans:
                         highlight_spans.append(line_spans[int(lineno)])
             if sibling_pass_text is not None:
-                highlight_spans.extend(_divergent_char_spans(completion_text, sibling_pass_text))
+                changed = _first_statement_change(completion_text, sibling_pass_text)
+                if changed:
+                    highlight_spans.extend(changed)
+                else:
+                    highlight_spans.extend(_divergent_char_spans(completion_text, sibling_pass_text))
 
-    raw = [
-        high_w if _overlaps_any(offset, highlight_spans) else base_w
-        for offset in token_offsets
-    ]
-
-    if active_mask is not None:
-        active_indices = [i for i, flag in enumerate(active_mask) if flag]
-    else:
-        active_indices = [i for i, (s, e) in enumerate(token_offsets) if e > s]
-        if not active_indices:
-            active_indices = list(range(n_tokens))
-
-    if not active_indices:
-        return [1.0] * n_tokens
-
-    mean_active = sum(raw[i] for i in active_indices) / len(active_indices)
-    if not math.isfinite(mean_active) or mean_active <= 0.0:
-        return [1.0] * n_tokens
-
-    inv_mean = 1.0 / mean_active
-    active_set = set(active_indices)
-    return [float(raw[i] * inv_mean) if i in active_set else 1.0 for i in range(n_tokens)]
+    legacy = min_weight is None and max_weight is None
+    min_weight = 0.6 if min_weight is None else min_weight
+    max_weight = 1.8 if max_weight is None else max_weight
+    if not (0 < min_weight <= 1 <= max_weight < math.inf):
+        raise ValueError("credit bounds must be finite, positive and contain 1")
+    fences = _python_fence_matches(completion_text)
+    ranges = [m.span(2) for m in fences] if code_only else [(0, len(completion_text))]
+    active = [i for i, (start, end) in enumerate(token_offsets)
+              if (active_mask is None or active_mask[i])
+              and any(lo <= start < end <= hi for lo, hi in ranges)]
+    peaks = {i for i in active if _overlaps_any(token_offsets[i], highlight_spans)}
+    if legacy:
+        # Retain historical raw ratios. Prose receives only baseline credit.
+        # Keep trailing template tokens and zero-width special tokens at one.
+        stop = fences[-1].end(2) if code_only and fences else len(completion_text)
+        active = [i for i, (start, end) in enumerate(token_offsets)
+                  if (active_mask is None or active_mask[i]) and 0 <= start < end <= stop
+                  and not completion_text[start:end].startswith("<|")]
+        peaks.intersection_update(active)
+        min_weight, max_weight = 0., math.inf
+    weights = [1.0] * n_tokens
+    if not peaks or len(peaks) == len(active):
+        return weights
+    # Preserve mean exactly by balancing the boost against the available baseline mass.
+    share = len(peaks) / len(active)
+    gap = min((high_w - base_w) / (share * high_w + (1 - share) * base_w),
+              (max_weight - 1) / (1 - share), (1 - min_weight) / share)
+    for i in active:
+        weights[i] = min(max_weight, max(min_weight, 1 + gap * ((i in peaks) - share)))
+    return weights
 
 
 def _extract_case_matches(result: Any, truth: Sequence[Any]) -> list[bool]:

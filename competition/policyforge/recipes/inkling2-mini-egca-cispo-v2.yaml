@@ -1,0 +1,90 @@
+# Portable Halo 1.3.0 Trace-RL CISPO (EGCA-CISPO v2) recipe for ft-inkling
+# (thinkingmachines/Inkling-2-Mini, stock 3-pass looped architecture, zero-SFT).
+#
+# Exact hyperparameters from the verified 2-seed run
+# (s303 adapter SHA 855225a4... / s101 adapter SHA 0251d946...;
+# dataset frontier_int_cents_egca_v2.jsonl SHA 0bf187f6..., 22 groups;
+# anchor dataset anchor_kl_64_inkling_clean.jsonl).
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+model_revision: 5703cc202c340ac1bfcaa761345d5fd4cfc1d21c
+trust_remote_code: false
+pad_token: <|endoftext|>
+chat_template: competition/policyforge/recipes/inkling2-chat-template-pinned.jinja
+force_chat_template: true
+moe_balancing: none
+bf16: true
+bf16_optimizer: true
+expert_parallel_size: 1
+use_grouped_gemm: true
+frozen_quantized_experts: false
+
+use_peft: true
+lora_r: 16
+lora_alpha: 16
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+merge_expert_lora_on_save: false
+
+# Pass materialized Arrow dataset via --dataset data/inkling-egca-v2/frontier_arrow.
+dataset: data/inkling-egca-v2/frontier_arrow
+max_prompt_length: 1536
+max_completion_length: 1024
+remove_unused_columns: false
+
+policy_gradient_formulation: reinforce
+loss_type: dr_grpo
+advantage_method: z_norm
+drop_degenerate_groups: true
+best_completion_emphasis: 0.0
+trace_objective: cispo
+gspo_clip_mode: cispo
+eps_low: 0.2
+eps_high: 0.28
+use_maxrl_advantages: true
+maxrl_eps: 0.0001
+kl_beta: 0.04
+initial_min_log_prob: -5.0
+min_log_prob: -5.0
+use_chunked_grpo_logprobs: true
+disable_dropout: true
+
+anchor_dataset: data/inkling-egca-v2/anchor_kl_64_inkling_clean.jsonl
+anchor_kl_coef: 0.04
+anchor_jsd_beta: 0.5
+anchor_temperature: 1.0
+anchor_every_n_steps: 4
+opsm_kl_threshold: 0.05
+isr_veto_min: 0.0001
+scale_kl_by_token_weights: true
+use_nora_init: true
+lora_ema_decay: 0.95
+anchor_batch_size: 1
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 1.0
+max_steps: 24
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.08
+optim: adamw_torch_fused
+weight_decay: 0.01
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+output_dir: checkpoints/inkling2-mini-egca-cispo-v2
+save_strategy: steps
+save_steps: 24
+save_total_limit: 1
+save_only_model: true
+eval_strategy: "no"
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 0
+enable_efficiency_metrics: false

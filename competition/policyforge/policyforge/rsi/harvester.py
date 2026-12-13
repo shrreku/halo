@@ -24,6 +24,7 @@ from policyforge.eval.b1 import admissible, exact_value, prepare_amendment
 from policyforge.eval.compile import compiler_prompt, extract_program
 from policyforge.rl.online_grpo import (
     MAX_PAIRS,
+    TRACKS as ONLINE_GRPO_TRACKS,
     _payload as online_grpo_payload,
     fresh_pairs as online_fresh_pairs,
     training_prompt as online_training_prompt,
@@ -216,6 +217,10 @@ def harvest_wake_rollouts(
     track: str = "qwen",
 ) -> dict[str, Any]:
     """Partition train rollout groups into mastered, frontier, and 0/8 dream_queue."""
+    if track not in ONLINE_GRPO_TRACKS:
+        raise ValueError(
+            f"unknown PolicyForge GRPO track {track!r}; expected one of {ONLINE_GRPO_TRACKS}"
+        )
     if not (0.0 < low_thresh < high_thresh <= 1.0):
         raise ValueError(f"require 0 < low_thresh < high_thresh <= 1, got ({low_thresh}, {high_thresh})")
 

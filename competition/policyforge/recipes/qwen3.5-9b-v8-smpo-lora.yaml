@@ -47,7 +47,7 @@ data_seed: 303
 output_dir: checkpoints/qwen3.5-9b-v8-smpo-lora
 save_strategy: steps
 save_steps: 40
-save_total_limit: 3
+save_total_limit: 4
 save_only_model: true
 eval_strategy: "no"
 generate_eval_examples: false

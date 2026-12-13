@@ -1,0 +1,74 @@
+# DATA-V8-CLEAN Halo 1.3.0 Mamba-Protected SMPO LoRA — Track ft-nemotron (Nemotron-3.5-Lightning-30B-A3B).
+# Adapts Attention (q/k/v/o_proj) + Routed MoE experts (up_proj/down_proj); keeps Mamba-2 SSM frozen.
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+model_revision: a9904d24bcc1d289a1950fa9d2b978c47cf903b9
+trust_remote_code: false
+pad_token: "<unk>"
+moe_balancing: bias_update
+bf16: true
+bf16_optimizer: true
+
+expert_parallel_size: 1
+use_grouped_gemm: true
+fp32_grad_reduce: true
+ep_lazy_loading: true
+
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - up_proj
+  - down_proj
+merge_expert_lora_on_save: true
+
+dataset: data/data_v8_clean_nemotron35.jsonl
+tools_field: tools_json
+remove_unused_columns: false
+
+beta: 1.0
+target_margin: 0.4
+initial_margin: 0.2
+use_margin_schedule: true
+loss_type: smooth_lower_bound
+chosen_sft_ratio: 1.0
+disable_dropout: true
+padding_free: false
+
+max_length: 3072
+max_prompt_length: 1536
+max_completion_length: 1536
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 1
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+output_dir: checkpoints/nemotron-3.5-lightning-v8-smpo-lora
+save_strategy: steps
+save_steps: 40
+save_total_limit: 1
+save_only_model: true
+eval_strategy: "no"
+generate_eval_examples: false
+logging_steps: 1
+logging_first_step: true
+logging_nan_inf_filter: false
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: true

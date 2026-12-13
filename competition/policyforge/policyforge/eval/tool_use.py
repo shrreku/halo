@@ -849,6 +849,10 @@ def render_prompt(item: ToolUseItem, *, tokenizer=None, enable_thinking: bool = 
                 tpl_kw["chat_template"] = eval_template(raw_tpl)
             except ValueError:
                 pass
+        if isinstance(raw_tpl, str) and (
+            "<|content_invoke_tool_json|>" in raw_tpl or "emit_thinking_effort" in raw_tpl
+        ):
+            tpl_kw["reasoning_effort"] = "none"
         for extra in ({"enable_thinking": bool(enable_thinking)}, {}):
             try:
                 rendered = tokenizer.apply_chat_template(
@@ -894,6 +898,8 @@ def _normalize_call_obj(obj: Any) -> dict[str, Any] | None:
     args = obj.get("arguments")
     if args is None and "parameters" in obj:
         args = obj["parameters"]
+    if args is None and "args" in obj:
+        args = obj["args"]
     if isinstance(args, str):
         try:
             args = json.loads(args)
@@ -937,26 +943,35 @@ def parse_tool_calls(
                 return []
             text = final_body.strip()
         else:
-            # 0c. Stripped-token Muse framing (to=self...assistant to=<tool|user>...)
-            is_muse_stripped, muse_stripped_calls, muse_stripped_user = _parse_muse_stripped(text, schemas=schemas)
-            if is_muse_stripped:
-                muse_framed = True
-                if muse_stripped_calls:
-                    return muse_stripped_calls
-                if not muse_stripped_user or not muse_stripped_user.strip():
+            # 0b2. Structured Inkling-2-Mini framing (<|message_model|>, <|content_thinking|>, <|content_invoke_tool_json|>, <|content_text|>)
+            is_inkling, inkling_calls, inkling_body = _parse_inkling_structured(text)
+            if is_inkling:
+                if inkling_calls:
+                    return inkling_calls
+                if not inkling_body or not inkling_body.strip():
                     return []
-                text = muse_stripped_user.strip()
+                text = inkling_body.strip()
             else:
-                # 0d. Stripped-token Harmony framing
-                stripped_final = _extract_stripped_harmony_final(text)
-                if stripped_final is not None:
-                    text = stripped_final
-                    if not text:
+                # 0c. Stripped-token Muse framing (to=self...assistant to=<tool|user>...)
+                is_muse_stripped, muse_stripped_calls, muse_stripped_user = _parse_muse_stripped(text, schemas=schemas)
+                if is_muse_stripped:
+                    muse_framed = True
+                    if muse_stripped_calls:
+                        return muse_stripped_calls
+                    if not muse_stripped_user or not muse_stripped_user.strip():
                         return []
-                elif text.startswith("analysis"):
-                    m_asst = _HARMONY_STRIPPED_ASSISTANT_CALL.search(text)
-                    if m_asst is not None:
-                        text = text[m_asst.start() :]
+                    text = muse_stripped_user.strip()
+                else:
+                    # 0d. Stripped-token Harmony framing
+                    stripped_final = _extract_stripped_harmony_final(text)
+                    if stripped_final is not None:
+                        text = stripped_final
+                        if not text:
+                            return []
+                    elif text.startswith("analysis"):
+                        m_asst = _HARMONY_STRIPPED_ASSISTANT_CALL.search(text)
+                        if m_asst is not None:
+                            text = text[m_asst.start() :]
 
     text = _strip_edge_eos(text)
     if not text:
@@ -1123,6 +1138,54 @@ def _parse_harmony_structured(text: str) -> tuple[bool, list[dict[str, Any]], st
     return True, calls, final_body
 
 
+def _parse_inkling_structured(text: str) -> tuple[bool, list[dict[str, Any]], str | None]:
+    """Parse Inkling-2-Mini native framing without leaking `<|content_thinking|>` into tool calls or reply text."""
+    markers = ("<|content_invoke_tool_json|>", "<|content_thinking|>", "<|content_text|>", "<|message_model|>")
+    if not any(m in text for m in markers):
+        return False, [], None
+    cleaned = text
+    for stop in ("<|content_model_end_sampling|>", "<|endoftext|>"):
+        if stop in cleaned:
+            cleaned = cleaned.split(stop, 1)[0]
+    calls: list[dict[str, Any]] = []
+    visible_parts: list[str] = []
+    for seg in cleaned.split("<|end_message|>"):
+        if not seg.strip():
+            continue
+        if "<|content_invoke_tool_json|>" in seg:
+            pos = 0
+            tag = "<|content_invoke_tool_json|>"
+            while True:
+                idx = seg.find(tag, pos)
+                if idx < 0:
+                    break
+                brace = seg.find("{", idx + len(tag))
+                if brace < 0:
+                    break
+                raw_json, end_idx = _extract_balanced_json_object(seg, brace)
+                if raw_json is None:
+                    pos = brace + 1
+                    continue
+                try:
+                    parsed = json.loads(raw_json)
+                except ValueError:
+                    parsed = None
+                norm = _normalize_call_obj(parsed)
+                if norm is not None:
+                    calls.append(norm)
+                pos = end_idx
+        elif "<|content_text|>" in seg:
+            body = seg.split("<|content_text|>", 1)[1]
+            if "<|end_content|>" in body:
+                body = body.split("<|end_content|>", 1)[0]
+            if body.strip():
+                visible_parts.append(body.strip())
+        elif "<|content_thinking|>" in seg:
+            continue
+    visible = "\n".join(visible_parts).strip() or None
+    return True, calls, visible
+
+
 def _extract_stripped_harmony_final(text: str) -> str | None:
     """Return final-channel text for stripped-token `analysis...assistantfinal...` replies without tool calls."""
     if not text.startswith("analysis") or "assistantfinal" not in text:
@@ -1256,6 +1319,9 @@ def _extract_non_call_reply_text(reply: str) -> str:
     is_harmony, _, final_body = _parse_harmony_structured(text)
     if is_harmony:
         return _clean_non_call_text(final_body or "")
+    is_inkling, _, inkling_body = _parse_inkling_structured(text)
+    if is_inkling:
+        return _clean_non_call_text(inkling_body or "")
     is_muse_stripped, _, muse_stripped_user = _parse_muse_stripped(text)
     if is_muse_stripped:
         return _clean_non_call_text(muse_stripped_user or "")

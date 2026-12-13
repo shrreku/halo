@@ -54,6 +54,7 @@ def _vllm_tool_use_params(backend):
         getattr(backend, "ministral_composite", False)
         or getattr(backend, "muse_glimmer", False)
         or getattr(backend, "gpt_oss", False)
+        or getattr(backend, "inkling2_loop", False)
     )
     if not needs_special:
         return params
@@ -93,7 +94,15 @@ def _generate_rendered_prompts(backend, rendered_prompts: list[str], *, batch_si
                 backend.replies_at_token_limit += sum(
                     len(o.token_ids) >= backend.max_new_tokens for o in outputs
                 )
-                raw_batch = [o.text for o in outputs]
+                if getattr(backend, "_ministral_hf_detokenize", False):
+                    raw_batch = [
+                        backend.tokenizer.decode(
+                            list(o.token_ids), skip_special_tokens=False, clean_up_tokenization_spaces=False
+                        )
+                        for o in outputs
+                    ]
+                else:
+                    raw_batch = [o.text for o in outputs]
                 tok_counts = [len(o.token_ids) for o in outputs]
             else:
                 encoded = [

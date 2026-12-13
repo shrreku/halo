@@ -6,6 +6,8 @@ Judge-friendly CLI (Halo submission template compliant):
       python scripts/submission_eval.py eval --root /tmp/pf --arm tuned --model <path-or-id> --adapter <lora-dir> --seed 303 --suite policycompiler
   - Supported suites: core (default: dev + dev-hard + screen-v2 + real-statutes + B6 + tool-use),
     dev-hard, policycompiler, deonticbench, fresh-ecfr, tool-use, all.
+  - Use --warm-engine to reuse the local backend across compatible evaluations within each arm.
+    With vLLM and --suite all, DeonticBench runs separately to retain its default prefix-cache setting.
 """
 
 import argparse
@@ -14,9 +16,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -252,12 +256,12 @@ def _anonymous():
 
 def _offline_env(base_env=None):
     raw = dict(os.environ if base_env is None else base_env)
-    blocked_suffixes = ("_API_KEY", "_TOKEN", "_SECRET")
+    blocked_credentials = re.compile(r"(?:^|_)(?:API_?KEYS?|TOKENS?|SECRETS?|ACCESS_KEY(?:_ID)?)$")
     blocked_prefixes = ("OPENAI_", "BASETEN_", "NEBIUS_", "OPENROUTER_", "FIRECRAWL_", "TAVILY_", "WHITE_CIRCLE_", "MODAL_")
     env = {
         k: v
         for k, v in raw.items()
-        if not k.upper().endswith(blocked_suffixes) and not k.upper().startswith(blocked_prefixes)
+        if not blocked_credentials.search(k.upper()) and not k.upper().startswith(blocked_prefixes)
     }
     env["HF_HUB_OFFLINE"] = "1"
     env["TRANSFORMERS_OFFLINE"] = "1"
@@ -427,30 +431,12 @@ def _run_policycompiler(
     env=None,
 ):
     if not fixture:
-        out_dir = arm_output / "policycompiler"
-        cmd = [
-            sys.executable,
-            str(Path(__file__).resolve()),
-            "_policycompiler",
-            "--root",
-            str(arm_output),
-            "--model",
-            str(model),
-            "--engine",
-            engine,
-            "--max-new-tokens",
-            str(max_new_tokens),
-            "--batch-size",
-            str(batch_size),
-            "--prompt-mode",
-            prompt_mode,
-        ]
-        if adapter is not None:
-            cmd.extend(("--adapter", str(adapter)))
-        if config.get("template_sha256"):
-            cmd.extend(("--template-sha256", config["template_sha256"]))
+        cmd = _policycompiler_command(
+            config, model=model, adapter=adapter, arm_output=arm_output, engine=engine,
+            max_new_tokens=max_new_tokens, batch_size=batch_size, prompt_mode=prompt_mode,
+        )
         subprocess.run(cmd, cwd=ROOT, check=True, env=env if env is not None else _offline_env(), timeout=5400)
-        return json.loads((out_dir / "metrics.json").read_text(encoding="utf-8"))
+        return _read_extra_metrics(arm_output, "policycompiler")
     return _exec_policycompiler(
         config,
         model=model,
@@ -462,6 +448,31 @@ def _run_policycompiler(
         batch_size=batch_size,
         prompt_mode=prompt_mode,
     )
+
+
+def _policycompiler_command(config, *, model, adapter, arm_output, engine, max_new_tokens, batch_size, prompt_mode):
+    cmd = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "_policycompiler",
+        "--root",
+        str(arm_output),
+        "--model",
+        str(model),
+        "--engine",
+        engine,
+        "--max-new-tokens",
+        str(max_new_tokens),
+        "--batch-size",
+        str(batch_size),
+        "--prompt-mode",
+        prompt_mode,
+    ]
+    if adapter is not None:
+        cmd.extend(("--adapter", str(adapter)))
+    if config.get("template_sha256"):
+        cmd.extend(("--template-sha256", config["template_sha256"]))
+    return cmd
 
 
 def _score_policycompiler_with_prompt_mode(filtered_data: dict, generate, *, prompt_mode: str, policy_receipts: list):
@@ -675,14 +686,13 @@ def _resolve_deonticbench_snapshot(snapshot, config) -> Path:
     )
 
 
-def _run_deonticbench(
+def _deonticbench_command(
     config,
     *,
     model,
     adapter,
     arm_output,
     seed,
-    env,
     fixture,
     snapshot=None,
     engine="vllm",
@@ -721,11 +731,13 @@ def _run_deonticbench(
         if config.get("template_sha256"):
             cmd.extend(("--expect-template-sha", config["template_sha256"]))
 
+    return cmd
+
+
+def _run_deonticbench(config, *, env, **options):
+    cmd = _deonticbench_command(config, **options)
     subprocess.run(cmd, cwd=ROOT, check=True, env=env, timeout=5400)
-    metrics = json.loads((out_dir / "metrics.json").read_text(encoding="utf-8"))
-    metrics["repeats_executed"] = 1
-    metrics["deterministic_single_run"] = True
-    return metrics
+    return _stamp_fixed_repeat(_read_extra_metrics(options["arm_output"], "deonticbench"))
 
 
 def _default_deonticbench_snapshot(config):
@@ -739,13 +751,12 @@ def _default_deonticbench_snapshot(config):
     return default if _is_deonticbench_dir(default) else None
 
 
-def _run_tool_use(
+def _tool_use_command(
     config,
     *,
     model,
     adapter,
     arm_output,
-    env,
     fixture,
     engine="vllm",
     max_new_tokens=DEFAULT_MAX_NEW_TOKENS,
@@ -788,11 +799,108 @@ def _run_tool_use(
         if config.get("template_sha256"):
             cmd.extend(("--expect-template-sha", config["template_sha256"]))
 
+    return cmd
+
+
+def _run_tool_use(config, *, env, **options):
+    cmd = _tool_use_command(config, **options)
     subprocess.run(cmd, cwd=ROOT, check=True, env=env, timeout=5400)
-    metrics = json.loads((out_dir / "metrics.json").read_text(encoding="utf-8"))
-    metrics["repeats_executed"] = 1
-    metrics["deterministic_single_run"] = True
-    return metrics
+    return _stamp_fixed_repeat(_read_extra_metrics(options["arm_output"], "tool_use"))
+
+
+def _read_extra_metrics(arm_output, name):
+    return json.loads((arm_output / name / "metrics.json").read_text(encoding="utf-8"))
+
+
+def _run_isolated(cmd, *, env, timeout, payload=None, log=None):
+    output = {} if log is None else {"stdout": log, "stderr": subprocess.STDOUT}
+    proc = subprocess.Popen(
+        cmd, cwd=ROOT, env=env, stdin=subprocess.PIPE if payload is not None else subprocess.DEVNULL,
+        text=True, start_new_session=True, **output,
+    )
+    try:
+        proc.communicate(payload, timeout=timeout)
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGTERM)
+        with suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=10)
+        # The engine's workers can outlive the process group leader.
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=5)
+        raise
+    finally:
+        if proc.stdin is not None:
+            proc.stdin.close()
+    if proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, cmd)
+
+
+def _warm_arm(steps, *, extra_entrypoints=None):
+    """Invoke the existing evaluators in one worker with one backend configuration."""
+    from policyforge.eval import backends, command
+
+    entrypoints = {"eval": command.main, "policycompiler": main, **(extra_entrypoints or {})}
+    loader_modules = [backends, command]
+    names = {name for name, _ in steps}
+    if "tool_use" in names:
+        from scripts import eval_tool_use
+
+        entrypoints["tool_use"] = eval_tool_use.main
+        loader_modules.append(eval_tool_use)
+    if "deonticbench" in names:
+        from scripts import eval_deonticbench
+
+        entrypoints["deonticbench"] = eval_deonticbench.main
+        loader_modules.append(eval_deonticbench)
+
+    original_loaders = [(module, module.load_local_backend) for module in loader_modules]
+    load_backend = backends.load_local_backend
+    backend = None
+    backend_options = None
+
+    def load_once(*args, **kwargs):
+        nonlocal backend, backend_options
+        if backend is None:
+            backend = load_backend(*args, **kwargs)
+            backend_options = (args, kwargs)
+            backend.replies_at_token_limit = 0
+        elif (args, kwargs) != backend_options:
+            raise ValueError("evaluators in a warm arm must request the same backend configuration")
+        return backend
+
+    try:
+        for module, _ in original_loaders:
+            module.load_local_backend = load_once
+        for name, argv in steps:
+            if backend is not None:
+                backend.replies_at_token_limit = 0
+            status = entrypoints[name](argv)
+            if status:
+                raise ValueError(f"{name} failed in warm arm with exit code {status}")
+    finally:
+        for module, loader in original_loaders:
+            module.load_local_backend = loader
+
+
+def _run_warm_evaluators(plan, commands, *, arm_output, engine, env, smoke):
+    steps = [("eval", invocation) for invocation in plan]
+    separate_deonticbench = (
+        engine == "vllm" and "deonticbench" in commands and (bool(plan) or len(commands) > 1)
+    )
+    for name, cmd in commands.items():
+        if name != "deonticbench" or not separate_deonticbench:
+            steps.append((name, cmd[2:]))
+    if steps:
+        cmd = [sys.executable, str(Path(__file__).resolve()), "_warm_arm", "--root", str(arm_output)]
+        timeout = len(steps) * (600 if smoke else 5400)
+        _run_isolated(cmd, env=env, timeout=timeout, payload=json.dumps(steps))
+    if separate_deonticbench:
+        # B1, PolicyCompiler and tool-use explicitly disable vLLM prefix caching.
+        # DeonticBench uses the backend default. Load it after the warm engine exits.
+        _run_isolated(commands["deonticbench"], env=env, timeout=5400)
+    return {name: _read_extra_metrics(arm_output, name) for name in commands}
 
 
 def _stamp_fixed_repeat(payload):
@@ -907,6 +1015,7 @@ def evaluate(
     fixture,
     model_override=None,
     adapter_override=None,
+    merged_model=False,
     seeds=None,
     suite="core",
     fresh_ecfr=None,
@@ -917,6 +1026,7 @@ def evaluate(
     batch_size=DEFAULT_BATCH_SIZE,
     prompt_mode="standard",
     skip_tool_use=False,
+    warm_engine=False,
 ):
     _validate_decode_args(
         max_new_tokens=max_new_tokens,
@@ -926,6 +1036,16 @@ def evaluate(
     )
     if adapter_override is not None and arms == ("base",):
         raise ValueError("--adapter cannot be combined with --arm base")
+    if merged_model:
+        if fixture or arms != ("tuned",) or not model_override or adapter_override is not None:
+            raise ValueError("--merged-model requires a standalone local --model for --arm tuned")
+        manifest = json.loads((Path(model_override) / "merge_manifest.json").read_text())
+        verification = manifest.get("verification", {})
+        if (manifest.get("schema_version") != "policyforge-bf16-merge-v1"
+                or verification.get("passed") is not True
+                or verification.get("standalone_checkpoint") is not True
+                or (Path(model_override) / "adapter_config.json").exists()):
+            raise ValueError("--merged-model requires a verified standalone BF16 export")
 
     assets = None
     if not smoke and suite in ("core", "all"):
@@ -953,7 +1073,7 @@ def evaluate(
     if stamp.is_file():
         env["POLICYFORGE_EVAL_COMMIT"] = stamp.read_text().strip()
 
-    want_adapter = "tuned" in arms
+    want_adapter = "tuned" in arms and not merged_model
     if not fixture:
         if model_override is not None:
             model = model_override
@@ -1007,8 +1127,12 @@ def evaluate(
         "prompt_mode": prompt_mode,
         "seeds": list(active_seeds),
         "skip_tool_use": bool(skip_tool_use and suite != "tool-use"),
+        "warm_engine": bool(warm_engine),
     }
 
+    run_policycompiler = not smoke and suite in ("policycompiler", "all")
+    run_deonticbench = not smoke and suite in ("deonticbench", "all")
+    run_tool_use = not smoke and (suite == "tool-use" or (suite in ("core", "all") and not skip_tool_use))
     for arm in arms:
         arm_output = output / arm
         arm_adapter = adapter if arm == "tuned" else None
@@ -1029,49 +1153,38 @@ def evaluate(
             batch_size=batch_size,
             prompt_mode=prompt_mode,
         )
-        for invocation in plan:
-            run(invocation)
-
         extras = {"model": str(model)}
-        if not smoke and suite in ("policycompiler", "all"):
-            extras["policycompiler"] = _run_policycompiler(
-                config,
-                model=model,
-                adapter=arm_adapter,
-                arm_output=arm_output,
-                fixture=fixture,
-                engine=engine,
-                max_new_tokens=max_new_tokens,
-                batch_size=batch_size,
-                prompt_mode=prompt_mode,
-                env=env,
+        arm_options = dict(
+            model=model, adapter=arm_adapter, arm_output=arm_output, engine=engine,
+            max_new_tokens=max_new_tokens, batch_size=batch_size,
+        )
+        deonticbench_options = dict(seed=active_seeds[0], snapshot=deonticbench_snapshot)
+        if warm_engine and not fixture:
+            commands = {}
+            if run_policycompiler:
+                commands["policycompiler"] = _policycompiler_command(config, prompt_mode=prompt_mode, **arm_options)
+            if run_deonticbench:
+                commands["deonticbench"] = _deonticbench_command(
+                    config, fixture=False, **arm_options, **deonticbench_options,
+                )
+            if run_tool_use:
+                commands["tool_use"] = _tool_use_command(config, fixture=False, **arm_options)
+            extras.update(
+                _run_warm_evaluators(plan, commands, arm_output=arm_output, engine=engine, env=env, smoke=smoke)
             )
-        if not smoke and suite in ("deonticbench", "all"):
-            extras["deonticbench"] = _run_deonticbench(
-                config,
-                model=model,
-                adapter=arm_adapter,
-                arm_output=arm_output,
-                seed=active_seeds[0],
-                env=env,
-                fixture=fixture,
-                snapshot=deonticbench_snapshot,
-                engine=engine,
-                max_new_tokens=max_new_tokens,
-                batch_size=batch_size,
-            )
-        if not smoke and (suite == "tool-use" or (suite in ("core", "all") and not skip_tool_use)):
-            extras["tool_use"] = _run_tool_use(
-                config,
-                model=model,
-                adapter=arm_adapter,
-                arm_output=arm_output,
-                env=env,
-                fixture=fixture,
-                engine=engine,
-                max_new_tokens=max_new_tokens,
-                batch_size=batch_size,
-            )
+        else:
+            for invocation in plan:
+                run(invocation)
+            if run_policycompiler:
+                extras["policycompiler"] = _run_policycompiler(
+                    config, fixture=fixture, prompt_mode=prompt_mode, env=env, **arm_options,
+                )
+            if run_deonticbench:
+                extras["deonticbench"] = _run_deonticbench(
+                    config, env=env, fixture=fixture, **arm_options, **deonticbench_options,
+                )
+            if run_tool_use:
+                extras["tool_use"] = _run_tool_use(config, env=env, fixture=fixture, **arm_options)
 
         write_summary(
             arm_output,
@@ -1096,13 +1209,15 @@ def _load_config(config_path, *, model_override=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("bundle", "stage-training", "smoke", "eval", "_policycompiler"))
+    parser.add_argument("mode", choices=("bundle", "stage-training", "smoke", "eval", "_policycompiler", "_warm_arm"))
     parser.add_argument("--config", type=Path, default=ROOT / "submission-config.json")
     parser.add_argument("--root", type=Path, required=True,
                         help="scratch directory for cached weights and separate invocation results")
     parser.add_argument("--arm", choices=("base", "tuned", "both"), default="both")
     parser.add_argument("--model", help="local model directory or cached HF model ID (runs offline without staging)")
     parser.add_argument("--adapter", type=Path, help="local LoRA adapter directory (for --arm tuned)")
+    parser.add_argument("--merged-model", action="store_true",
+                        help="evaluate a standalone BF16 export as --arm tuned")
     parser.add_argument("--template-sha256", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--seed", action="append", dest="seeds",
                         help="evaluation seed (repeatable; defaults to 303 101 202 for eval, 303 for smoke)")
@@ -1126,6 +1241,8 @@ def main(argv=None):
                         help="local DeonticBench hard snapshot directory (or companion JSONL) for --suite deonticbench or all")
     parser.add_argument("--skip-tool-use", action="store_true",
                         help="skip the offline 80-item Tool-Use Retention Suite on --suite core/all")
+    parser.add_argument("--warm-engine", action="store_true",
+                        help="reuse the local backend across compatible evaluations in one process per arm")
     parser.add_argument("--fixture", action="store_true", help="CPU-only rehearsal with synthetic replies")
     args = parser.parse_args(argv)
     if args.fixture and args.mode not in ("eval", "smoke"):
@@ -1144,6 +1261,9 @@ def main(argv=None):
     sys.path.insert(0, str(ROOT))
     _anonymous()
     try:
+        if args.mode == "_warm_arm":
+            _warm_arm(json.load(sys.stdin))
+            return 0
         if args.mode == "_policycompiler":
             _exec_policycompiler(
                 {"template_sha256": args.template_sha256},
@@ -1158,6 +1278,8 @@ def main(argv=None):
             )
             return 0
         config = _load_config(args.config, model_override=args.model)
+        if args.template_sha256:
+            config["template_sha256"] = args.template_sha256
         if args.mode == "bundle":
             bundle_evaluator(args.config, root)
         elif args.mode == "stage-training":
@@ -1171,6 +1293,7 @@ def main(argv=None):
                 fixture=args.fixture,
                 model_override=args.model,
                 adapter_override=args.adapter,
+                merged_model=args.merged_model,
                 seeds=combined_seeds or None,
                 suite=args.suite,
                 fresh_ecfr=args.fresh_ecfr,
@@ -1181,6 +1304,7 @@ def main(argv=None):
                 batch_size=args.batch_size,
                 prompt_mode=args.prompt_mode,
                 skip_tool_use=args.skip_tool_use,
+                warm_engine=args.warm_engine,
             )
     except (OSError, ValueError, KeyError, ImportError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")

@@ -25,6 +25,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import shutil
 import struct
 import sys
@@ -51,6 +52,16 @@ _ADAPTER_SIDECAR_PREFER = (
     "tokenizer_config.json",
     "special_tokens_map.json",
     "added_tokens.json",
+)
+_INKLING_PROJECTIONS = {
+    "q_proj": "wq_du",
+    "k_proj": "wk_dv",
+    "v_proj": "wv_dv",
+    "relative_position_bias": "wr_du",
+    "o_proj": "wo_ud",
+}
+_INKLING_ATTN = re.compile(
+    r"(?:model\.)?language_model\.layers\.(\d+)\.self_attn\.(\w+)\.linear"
 )
 _FLOAT_SAFETENSOR_DTYPES = frozenset({"BF16", "F16", "F32", "F64"})
 
@@ -181,6 +192,10 @@ def _resolve_base_weight_key(module_path: str, base_keys: set[str]) -> str:
         candidates.append(module_path.replace("model.language_model.", "language_model.model.", 1) + ".weight")
     if "language_model.model." in module_path:
         candidates.append(module_path.replace("language_model.model.", "model.language_model.", 1) + ".weight")
+
+    inkling = _INKLING_ATTN.fullmatch(module_path)
+    if inkling and inkling[2] in _INKLING_PROJECTIONS:
+        candidates.append(f"model.llm.layers.{inkling[1]}.attn.{_INKLING_PROJECTIONS[inkling[2]]}.weight")
 
     unique_candidates = list(dict.fromkeys(candidates))
     matches = [c for c in unique_candidates if c in base_keys]
@@ -324,23 +339,30 @@ def _verify_linear_probe(
     }
 
 
-def _copy_sidecars(base_dir: Path, adapter_dir: Path, out_dir: Path) -> list[str]:
-    """Copy non-weight config/tokenizer/template files, preferring adapter's pinned template if present."""
-    copied: list[str] = []
+def _copy_sidecars(
+    base_dir: Path, adapter_dir: Path, out_dir: Path, *, keep_base_tokenizer: bool = False,
+) -> None:
+    """Copy non-weight sidecars, allowing adapter tokenizer overrides by default."""
+    if keep_base_tokenizer:
+        for name in _ADAPTER_SIDECAR_PREFER:
+            (out_dir / name).unlink(missing_ok=True)
+        templates = out_dir / "chat_templates"
+        if templates.exists():
+            shutil.rmtree(templates)
+        if (base_dir / "chat_templates").is_dir():
+            shutil.copytree(base_dir / "chat_templates", templates)
     for item in sorted(base_dir.iterdir()):
         if not item.is_file():
             continue
         if item.name in _SIDECAR_SKIP_NAMES or item.suffix == ".safetensors":
             continue
         shutil.copy2(item, out_dir / item.name)
-        copied.append(item.name)
 
-    for name in _ADAPTER_SIDECAR_PREFER:
-        src = adapter_dir / name
-        if src.is_file():
-            shutil.copy2(src, out_dir / name)
-            if name not in copied:
-                copied.append(name)
+    if not keep_base_tokenizer:
+        for name in _ADAPTER_SIDECAR_PREFER:
+            src = adapter_dir / name
+            if src.is_file():
+                shutil.copy2(src, out_dir / name)
 
     cfg_path = out_dir / "config.json"
     if cfg_path.is_file():
@@ -350,8 +372,6 @@ def _copy_sidecars(base_dir: Path, adapter_dir: Path, out_dir: Path) -> list[str
         if "dtype" in cfg:
             cfg["dtype"] = "bfloat16"
         cfg_path.write_text(json.dumps(cfg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-    return sorted(copied)
 
 
 def export_merged_bf16(
@@ -364,6 +384,7 @@ def export_merged_bf16(
     max_delta_retention_err_tol: float = 0.96,
     allow_zero_delta: bool = False,
     cast_untouched_to_bf16: bool = False,
+    keep_base_tokenizer: bool = False,
 ) -> dict[str, Any]:
     """Merge a PEFT LoRA adapter into a base safetensors checkpoint in exact BF16 and verify."""
     base_path = Path(base_dir).resolve()
@@ -454,7 +475,7 @@ def export_merged_bf16(
             encoding="utf-8",
         )
 
-    _copy_sidecars(base_path, adapter_path, out_path)
+    _copy_sidecars(base_path, adapter_path, out_path, keep_base_tokenizer=keep_base_tokenizer)
 
     max_on_abs = max(p["on_vs_merged_max_abs"] for p in probe_results)
     max_on_rel = max(p["on_vs_merged_rel_l2"] for p in probe_results)
@@ -510,8 +531,12 @@ def export_merged_bf16(
         )
 
     file_hashes: dict[str, str] = {}
-    for file_path in sorted(p for p in out_path.iterdir() if p.is_file() and p.name != "merge_manifest.json"):
-        file_hashes[file_path.name] = sha256_file(file_path)
+    sidecars_and_weights = list(out_path.iterdir())
+    if keep_base_tokenizer:
+        sidecars_and_weights.extend((out_path / "chat_templates").rglob("*"))
+    for file_path in sorted(sidecars_and_weights):
+        if file_path.is_file() and file_path != out_path / "merge_manifest.json":
+            file_hashes[file_path.relative_to(out_path).as_posix()] = sha256_file(file_path)
 
     manifest: dict[str, Any] = {
         "schema_version": MERGE_MANIFEST_SCHEMA_VERSION,
@@ -585,6 +610,8 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Cast untouched floating-point tensors to BF16 (default preserves base dtypes)",
     )
+    parser.add_argument("--keep-base-tokenizer", action="store_true",
+                        help="Preserve tokenizer and chat template files from the base checkpoint")
     args = parser.parse_args(argv)
 
     manifest = export_merged_bf16(
@@ -596,6 +623,7 @@ def main(argv: list[str] | None = None) -> int:
         max_delta_retention_err_tol=args.max_delta_retention_err_tol,
         allow_zero_delta=args.allow_zero_delta,
         cast_untouched_to_bf16=args.cast_untouched_to_bf16,
+        keep_base_tokenizer=args.keep_base_tokenizer,
     )
     print(json.dumps(manifest, indent=2, sort_keys=True))
     return 0

@@ -835,7 +835,7 @@ def _fallback_messages(item: ToolUseItem) -> list[dict[str, str]]:
     ]
 
 
-def render_prompt(item: ToolUseItem, *, tokenizer=None) -> tuple[str, str]:
+def render_prompt(item: ToolUseItem, *, tokenizer=None, enable_thinking: bool = False) -> tuple[str, str]:
     """Render tool schemas identically for Base and Tuned via native tokenizer template or frozen fallback."""
     messages = [{"role": "user", "content": item.prompt}]
     tool_names = [t["function"]["name"] for t in item.tools]
@@ -849,7 +849,7 @@ def render_prompt(item: ToolUseItem, *, tokenizer=None) -> tuple[str, str]:
                 tpl_kw["chat_template"] = eval_template(raw_tpl)
             except ValueError:
                 pass
-        for extra in ({"enable_thinking": False}, {}):
+        for extra in ({"enable_thinking": bool(enable_thinking)}, {}):
             try:
                 rendered = tokenizer.apply_chat_template(
                     messages,
@@ -864,7 +864,7 @@ def render_prompt(item: ToolUseItem, *, tokenizer=None) -> tuple[str, str]:
             except Exception:
                 continue
         fb_msgs = _fallback_messages(item)
-        for extra in ({"enable_thinking": False}, {}):
+        for extra in ({"enable_thinking": bool(enable_thinking)}, {}):
             try:
                 rendered = tokenizer.apply_chat_template(
                     fb_msgs,

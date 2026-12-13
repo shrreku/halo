@@ -18,7 +18,7 @@ from policyforge.rules import same_output
 from policyforge.world.types import Amendment, CasePair
 
 ONLINE_VERSION = "rl-online-dapo-v2"
-TRACKS = ("qwen", "ministral", "glimmer", "gptoss", "gemma4")
+TRACKS = ("qwen", "ministral", "glimmer", "gptoss", "gemma4", "nemotron", "inkling")
 MAX_PAIRS = 16
 CASE_COUNT = 224
 VERSIONS = ("old", "new")

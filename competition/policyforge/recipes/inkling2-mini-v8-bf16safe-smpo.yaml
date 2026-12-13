@@ -1,0 +1,69 @@
+# DATA-V8-CLEAN Halo 1.3.0 BF16-ULP-Safe SMPO LoRA — Track ft-inkling (Inkling-2-Mini, P=3 fixed).
+# Sized so merged BF16 delta exceeds strict retention gate (proj_ratio >= 0.80, ret_err <= 0.55):
+# lora_r=32, lora_alpha=64, lr=3.5e-5, 120 steps (batch 16), no EMA attenuation.
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+model_revision: 5703cc202c340ac1bfcaa761345d5fd4cfc1d21c
+pad_token: "<|endoftext|>"
+chat_template: competition/policyforge/recipes/inkling2-chat-template-pinned.jinja
+force_chat_template: true
+moe_balancing: none
+bf16: true
+use_liger_kernel: true
+
+expert_parallel_size: 1
+use_grouped_gemm: true
+frozen_quantized_experts: false
+
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+dataset: data/data_v8_clean_inkling.jsonl
+tools_field: tools_json
+remove_unused_columns: false
+dataset_num_proc: 8
+
+beta: 1.0
+target_margin: 0.4
+initial_margin: 0.2
+use_margin_schedule: true
+loss_type: smooth_lower_bound
+chosen_sft_ratio: 1.0
+padding_free: false
+max_length: 2560
+max_prompt_length: 1536
+max_completion_length: 1024
+truncation_mode: keep_end
+disable_dropout: true
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+max_steps: 120
+learning_rate: 3.5e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+output_dir: checkpoints/inkling2-mini-v8-bf16safe-smpo
+save_strategy: steps
+save_steps: 40
+save_only_model: true
+save_total_limit: 3
+eval_strategy: "no"
+generate_eval_examples: false
+logging_steps: 1
+logging_first_step: true
+logging_nan_inf_filter: false
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: false

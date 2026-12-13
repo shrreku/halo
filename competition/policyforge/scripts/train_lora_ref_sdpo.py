@@ -357,7 +357,7 @@ def _load_sdpg_reference(
     return reference_model
 
 
-def main():
+def main(*, trainer_cls=LoRARefSelfDistillationTrainer, extra_callbacks=()):
     args, sft_config, model_config, distributed_args = parse_script_args(
         LoRARefSDPOScriptArguments, SFTConfig, ModelArguments, ParallelismArguments
     )
@@ -400,7 +400,7 @@ def main():
         model_config,
         distributed_args,
         script_prefix="lora-ref-sdpo",
-        trainer_cls=LoRARefSelfDistillationTrainer,
+        trainer_cls=trainer_cls,
     )
     parallelism_config = context.parallelism_config
     _require_reference_token_ids(args, model_config)
@@ -467,7 +467,7 @@ def main():
     callbacks = configure_balancing_and_build_callbacks(args, sft_config, model, context)
     barrier()
 
-    trainer = LoRARefSelfDistillationTrainer(
+    trainer = trainer_cls(
         model=model,
         args=sft_config,
         train_dataset=train_dataset,
@@ -475,7 +475,7 @@ def main():
         processing_class=processing_class,
         peft_config=peft_config,
         data_collator=collator,
-        callbacks=callbacks,
+        callbacks=[*callbacks, *extra_callbacks],
         **distributed_trainer_kwargs(args, parallelism_config, dataset_presharded=dataset_presharded),
         **args.build_sdpg_kwargs(),
         reference_model=reference_model,

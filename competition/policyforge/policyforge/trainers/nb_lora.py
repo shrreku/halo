@@ -61,16 +61,13 @@ _REGEX_META = frozenset("\\*+?()[]{}|^$")
 
 
 def _canonicalize_module_name(name: str) -> str:
-    """Strip DDP/FSDP/compile/PEFT wrapper prefixes for cross-wrapper module matching."""
-    cur = name
-    changed = True
-    while changed:
-        changed = False
-        for prefix in _WRAPPER_PREFIXES:
-            if cur.startswith(prefix):
-                cur = cur[len(prefix) :]
-                changed = True
-    return cur
+    """Normalize outer wrappers and LoRA parameter paths while preserving the base path."""
+    cur = re.split(r"\.(?:lora_A|lora_B)(?=\.|$)", name.strip("."), maxsplit=1)[0]
+    cur = cur.removesuffix(".weight")
+    while prefix := next((prefix for prefix in _WRAPPER_PREFIXES if cur.startswith(prefix)), None):
+        cur = cur.removeprefix(prefix)
+    # Collapse only the known text backbones. Preserve other paths (e.g. vision towers).
+    return re.sub(r"^(?:(?:model|language_model|llm)\.)+(?=layers\.)", "", cur)
 
 
 def _is_internal_lora_child(name: str) -> bool:
@@ -387,20 +384,20 @@ def _iter_lora_a_weights(module: Any, adapter_name: str | None) -> list[tuple[st
     return []
 
 
-def _resolve_basis_for_module(
-    module_name: str,
-    exact_map: Mapping[str, Any],
-    canon_map: Mapping[str, Any],
-    ambiguous_canon: set[str],
-) -> Any | None:
+def _index_basis_keys(basis_by_module: Mapping[str, Any]) -> dict[str, str | None]:
+    keys: dict[str, str | None] = {}
+    for key in basis_by_module:
+        canon = _canonicalize_module_name(key)
+        keys[canon] = None if canon in keys else key
+    return keys
+
+
+def _resolve_basis_key(
+    module_name: str, exact_map: Mapping[str, Any], canonical_keys: Mapping[str, str | None],
+) -> str | None:
     if module_name in exact_map:
-        return exact_map[module_name]
-    canon = _canonicalize_module_name(module_name)
-    if canon in exact_map:
-        return exact_map[canon]
-    if canon in canon_map and canon not in ambiguous_canon:
-        return canon_map[canon]
-    return None
+        return module_name
+    return canonical_keys.get(_canonicalize_module_name(module_name))
 
 
 def project_lora_a_nullspace_(
@@ -419,23 +416,17 @@ def project_lora_a_nullspace_(
     if not basis_by_module:
         return {}
 
-    canon_map: dict[str, Any] = {}
-    ambiguous_canon: set[str] = set()
-    for key, basis in basis_by_module.items():
-        canon = _canonicalize_module_name(key)
-        if canon in canon_map:
-            ambiguous_canon.add(canon)
-        else:
-            canon_map[canon] = basis
+    canonical_keys = _index_basis_keys(basis_by_module)
 
     stats: dict[str, dict[str, float]] = {}
     with torch.no_grad():
         for name, mod in model.named_modules():
             if not name or _is_internal_lora_child(name) or not hasattr(mod, "lora_A"):
                 continue
-            basis = _resolve_basis_for_module(name, basis_by_module, canon_map, ambiguous_canon)
-            if basis is None:
+            basis_key = _resolve_basis_key(name, basis_by_module, canonical_keys)
+            if basis_key is None:
                 continue
+            basis = basis_by_module[basis_key]
 
             weights = _iter_lora_a_weights(mod, adapter_name)
             for key, weight in weights:
@@ -483,6 +474,7 @@ class NBLoRAProjectionCallback(_BaseTrainerCallback):
     ) -> None:
         super().__init__()
         self.basis_by_module = dict(basis_by_module)
+        self._canonical_basis_keys = _index_basis_keys(self.basis_by_module)
         self.adapter_name = adapter_name
         self._model = model
         self.project_on_init = bool(project_on_init)
@@ -551,10 +543,7 @@ class NBLoRAProjectionCallback(_BaseTrainerCallback):
                         m.copy_(mf.to(dtype=m.dtype))
 
     def _match_basis_key(self, mod_name: str) -> str | None:
-        if mod_name in self.basis_by_module:
-            return mod_name
-        stripped = mod_name.removeprefix("base_model.model.")
-        return stripped if stripped in self.basis_by_module else None
+        return _resolve_basis_key(mod_name, self.basis_by_module, self._canonical_basis_keys)
 
     def on_step_end(self, args: Any, state: Any, control: Any, model: Any = None, optimizer: Any = None, **kwargs: Any) -> Any:
         if self.project_on_step_end:

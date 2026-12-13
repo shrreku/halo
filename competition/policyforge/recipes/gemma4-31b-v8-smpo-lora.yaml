@@ -1,0 +1,55 @@
+# DATA-V8-CLEAN Halo 1.3.0 SMPO LoRA — Track ft-gemma (Gemma-4-31B-it).
+model_name_or_path: google/gemma-4-31B-it
+model_revision: 842da3794eaa0b77d5f08bae87a17459d91ff475
+attn_implementation: sdpa
+bf16: true
+use_liger_kernel: false
+chat_template: competition/policyforge/recipes/gemma4-chat-template-pinned.jinja
+force_chat_template: true
+
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|o_proj)'
+lora_dropout: 0.0
+
+dataset: data/data_v8_clean_gemma.jsonl
+tools_field: tools_json
+beta: 1.0
+target_margin: 0.4
+initial_margin: 0.2
+use_margin_schedule: true
+loss_type: smooth_lower_bound
+chosen_sft_ratio: 1.0
+
+max_length: 3072
+max_prompt_length: 1536
+max_completion_length: 1536
+padding_free: false
+remove_unused_columns: false
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 1
+learning_rate: 1.5e-5
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+
+output_dir: checkpoints/gemma4-31b-v8-smpo-lora
+save_strategy: steps
+save_steps: 40
+save_total_limit: 3
+save_only_model: true
+eval_strategy: "no"
+generate_eval_examples: false
+logging_steps: 1
+logging_first_step: true
+logging_nan_inf_filter: false
+report_to: none

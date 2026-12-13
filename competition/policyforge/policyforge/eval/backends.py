@@ -423,9 +423,24 @@ def strip_thinking_blocks(text: str, *, starts_in_think: bool = False) -> tuple[
 
 
 def strip_inkling_markers(text: str) -> str:
-    """Strip Inkling-2-Mini special channel/stop markers from raw decoded output."""
+    """Strip Inkling-2-Mini special channel/stop markers without clobbering tool calls or post-thinking text."""
     out = text
-    for marker in (INKLING2_LOOP_EOS_TOKEN, "<|end_content|>", "<|end_message|>", INKLING2_LOOP_PAD_TOKEN):
+    for marker in (INKLING2_LOOP_EOS_TOKEN, INKLING2_LOOP_PAD_TOKEN):
+        if marker in out:
+            out = out.split(marker, 1)[0]
+    if "<|content_invoke_tool_json|>" in out:
+        return out.strip()
+    if "<|content_text|>" in out:
+        parts: list[str] = []
+        for seg in out.split("<|end_message|>"):
+            if "<|content_text|>" in seg:
+                body = seg.split("<|content_text|>", 1)[1]
+                if "<|end_content|>" in body:
+                    body = body.split("<|end_content|>", 1)[0]
+                parts.append(body.strip())
+        if parts:
+            return "\n".join(p for p in parts if p).strip()
+    for marker in ("<|end_content|>", "<|end_message|>"):
         if marker in out:
             out = out.split(marker, 1)[0]
     return out.strip()

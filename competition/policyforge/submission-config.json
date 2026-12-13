@@ -7,13 +7,13 @@
   "adapter": {
     "repo": "TODO-FINAL Mistral lead supplies selected public SMPO adapter",
     "revision": "TODO-FINAL release lead supplies adapter revision",
-    "sha256": "e475b86f38f45380443bb24d8f50d92fc9316cace54b506991699cfa6600749f"
+    "sha256": "ee297f2c7b23532e080717f251bd46fc9e977ff237a6590bebdc88899536cb17"
   },
   "training": {
     "repo": "TODO-FINAL release lead supplies PF-RealWorld Hub dataset ID",
     "revision": "TODO-FINAL release lead supplies PF-RealWorld Hub revision",
-    "file": "ministral-arm2-pairs.jsonl",
-    "sha256": "0fdf85c7bd35fe77996de1ec9b62e43d0da6ac251e07bae5f93eb285a37c2619"
+    "file": "h018_control.jsonl",
+    "sha256": "c1fdd696b4d65d8102a9a34b353f26665cb600d9649bd72e1d945a0d5f389e3e"
   },
   "template_sha256": "66590f46d498dc5bfdfd9f77cab01f056c018769c7c54e3a38bb7e5c310503b0"
 }

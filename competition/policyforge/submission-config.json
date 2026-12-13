@@ -7,13 +7,13 @@
   "adapter": {
     "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public Muse-Glimmer-30B adapter Hub repo",
     "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char adapter revision",
-    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] adapter_model.safetensors SHA-256"
+    "sha256": "43312771c4b49f40c07a4c2bc0cca8db786178ef9349ba27f98f961af61bba60"
   },
   "training": {
     "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld Hub dataset ID",
     "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
-    "file": "glimmer-preferences.jsonl",
-    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] exact training JSONL SHA-256"
+    "file": "n3_clean_atem_native.jsonl",
+    "sha256": "56f7564470f10d7f15aeaad0f2d93ae828f1c68288af866d6f5b8bd5171ac291"
   },
   "template_sha256": "069e9917c4a522302464fed0076efc123953fd8e97e9a8372084dcad01d88fb6"
 }

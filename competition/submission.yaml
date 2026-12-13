@@ -3,18 +3,17 @@ track: ft-meta
 partner_tracks:
 - modal
 - nebius
-- openrouter
-- firecrawl
 - baseten
-title: "PolicyForge: execution-verified policy compilation with Muse-Glimmer-30B via Halo SMPO"
+title: "PolicyForge: execution-verified policy compilation with Muse-Glimmer-30B via N3-Clean ATEM-native Halo SMPO"
 description: >-
   PolicyForge compiles each version of an amended written policy once into an executable
   restricted-Python decide(case) rule without seeing evaluation cases, then executes both
   versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). We train
-  Muse-Glimmer-30B in Halo 1.3.0 using length-normalized SMPO with a chosen-only CE anchor
-  over execution-verified preferences from PF-RealWorld (eCFR, Catala, OPA, facts-only
-  web derivatives, CC0 blueprints; NYPL rows withheld) and our C1-verified open-weight
-  multi-teacher pool, verified against the 22-suite evaluation firewall.
+  Muse-Glimmer-30B in Halo 1.3.0 using length-normalized SMPO (chosen_sft_ratio=1.0, beta=1.0,
+  target_margin=0.4, r=64 alpha=128 language-tower LoRA) over our 801-row N3-Clean ATEM-native
+  preference pack (n3_clean_atem_native.jsonl, SHA 56f7564470f1..., 0/22 canonical firewall
+  conflicts, 128 native to=<tool> ATEM positive tool calls), replicated across 2 seeds
+  (s303 43312771... / s101 92faf511...).
   TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment three-seed B1, B6, and
   Tool-Use-80 retention metrics.
 base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
@@ -51,11 +50,11 @@ optimization:
   post: ''
 finetune:
   checkpoint: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face adapter repo and immutable 40-char revision"
-  recipe: competition/policyforge/recipes/muse-glimmer-30b-smpo-lora.yaml
+  recipe: competition/policyforge/recipes/muse-glimmer-30b-n3-clean-smpo.yaml
   command: >-
     torchrun --nproc_per_node=1 scripts/training/preference/smpo.py
-    competition/policyforge/recipes/muse-glimmer-30b-smpo-lora.yaml
-    --dataset=/tmp/policyforge-ft-meta/train.jsonl --output_dir=/tmp/policyforge-ft-meta/checkpoints
+    competition/policyforge/recipes/muse-glimmer-30b-n3-clean-smpo.yaml
+    --dataset=/tmp/policyforge-ft-meta/n3_clean_arrow --output_dir=/tmp/policyforge-ft-meta/checkpoints
     --report_to=none --learning_rate=5e-5 --num_train_epochs=2 --seed=303 --data_seed=303
   dataset: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face dataset ID and immutable 40-char revision"
   dataset_code: competition/policyforge/policyforge/data_factory/cli.py
@@ -91,12 +90,10 @@ finetune:
   post: "TODO-FINAL [PENDING_FINAL_LOCK] public X post URL linking to the public writeup"
 partner:
   used: >-
-    Modal (Halo LoRA smokes, SFT, GRPO/SMPO training, and matched offline vLLM evaluations),
-    Nebius Token Factory (open-weight consensus, surgical repair, and C1-verified teacher
-    programs), Baseten (open-weight DeepSeek/Kimi/Beam teacher inference), OpenRouter
-    (open-weight teacher breadth), Firecrawl (real public-sector policy sourcing, facts-only
-    derivatives retained, NYPL withheld), and Hugging Face Jobs (1xH200 Halo SMPO training
-    and evals). Final reconciled spend ledger updated at lock.
+    Modal (Halo N3-Clean ATEM-native 2-seed SMPO training and matched offline vLLM evaluations),
+    Nebius Token Factory (inherited C1-verified open-weight teacher programs), Baseten
+    (inherited open-weight DeepSeek/Kimi/Beam teacher inference), and Vast.ai (official Check #8
+    3-seed matched release evaluation). Final reconciled spend ledger updated at lock.
   url: "TODO-FINAL [PENDING_FINAL_LOCK] public writeup URL on Hugging Face Space or Lovable"
   video: ''
 final_review: false
@@ -136,6 +133,7 @@ extra:
   model_revision: "1297fd7dfeac4598948a5d15886968435c81c2b7"
   training_image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
+  trajectories_opt_out: "true"
   eval_command_hopper_fallback: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-meta --arm both --suite core --seeds 303 101 202 --engine transformers"
   blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
   fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"

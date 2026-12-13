@@ -23,6 +23,8 @@ from policyforge.eval.backends import (  # noqa: E402
     _offline_environment,
     add_max_new_tokens_argument,
     load_local_backend,
+    prompt_opens_think,
+    strip_thinking_blocks,
 )
 from policyforge.eval.tool_use import (  # noqa: E402
     fixture_replies,
@@ -66,9 +68,14 @@ def _vllm_tool_use_params(backend):
     return params
 
 
+def _backend_nemotron_thinking_enabled(backend) -> bool:
+    return bool(getattr(backend, "nemotron_thinking_enabled", False))
+
+
 def _generate_rendered_prompts(backend, rendered_prompts: list[str], *, batch_size: int) -> list[str]:
     """Run local backend on pre-rendered chat-template prompts (native tool schemas preserved)."""
     replies: list[str] = []
+    strip_think = _backend_nemotron_thinking_enabled(backend)
     if hasattr(backend, "weights") and hasattr(backend, "tokenizer"):
         engine = getattr(backend, "engine", "")
         vllm_params = _vllm_tool_use_params(backend) if engine == "vllm" else None
@@ -86,7 +93,8 @@ def _generate_rendered_prompts(backend, rendered_prompts: list[str], *, batch_si
                 backend.replies_at_token_limit += sum(
                     len(o.token_ids) >= backend.max_new_tokens for o in outputs
                 )
-                replies.extend(o.text for o in outputs)
+                raw_batch = [o.text for o in outputs]
+                tok_counts = [len(o.token_ids) for o in outputs]
             else:
                 encoded = [
                     {"input_ids": backend.tokenizer.encode(p, add_special_tokens=False)}
@@ -104,11 +112,21 @@ def _generate_rendered_prompts(backend, rendered_prompts: list[str], *, batch_si
                         pad_token_id=backend.tokenizer.pad_token_id,
                     )
                 new_tokens = generated[:, batch["input_ids"].shape[1] :]
-                replies.extend(
-                    backend.tokenizer.batch_decode(
-                        new_tokens, skip_special_tokens=False, clean_up_tokenization_spaces=False
-                    )
+                raw_batch = backend.tokenizer.batch_decode(
+                    new_tokens, skip_special_tokens=False, clean_up_tokenization_spaces=False
                 )
+                tok_counts = [len(row) for row in new_tokens.tolist()]
+            if strip_think:
+                if hasattr(backend, "_postprocess_nemotron_thinking"):
+                    raw_batch = backend._postprocess_nemotron_thinking(
+                        raw_batch, batch_strs, raw_token_counts=tok_counts
+                    )
+                else:
+                    raw_batch = [
+                        strip_thinking_blocks(r, starts_in_think=prompt_opens_think(p))[0]
+                        for r, p in zip(raw_batch, batch_strs, strict=True)
+                    ]
+            replies.extend(raw_batch)
         return replies
 
     for start in range(0, len(rendered_prompts), batch_size):
@@ -135,6 +153,8 @@ def evaluate_tool_use(
     tokenizer = None
     template_fp = {}
 
+    enable_thinking = False
+    thinking_telemetry = None
     if fixture:
         rendered_pairs = [render_prompt(item, tokenizer=None) for item in items]
         replies = fixture_replies(items)
@@ -154,10 +174,18 @@ def evaluate_tool_use(
         )
         tokenizer = getattr(backend, "tokenizer", None)
         template_fp = getattr(backend, "template_fingerprint", {})
-        rendered_pairs = [render_prompt(item, tokenizer=tokenizer) for item in items]
+        enable_thinking = _backend_nemotron_thinking_enabled(backend)
+        if enable_thinking and hasattr(backend, "reset_thinking_telemetry"):
+            backend.reset_thinking_telemetry()
+        rendered_pairs = [
+            render_prompt(item, tokenizer=tokenizer, enable_thinking=enable_thinking)
+            for item in items
+        ]
         replies = _generate_rendered_prompts(
             backend, [p for p, _ in rendered_pairs], batch_size=batch_size
         )
+        if enable_thinking and hasattr(backend, "thinking_telemetry"):
+            thinking_telemetry = backend.thinking_telemetry()
         resolved_engine = getattr(backend, "engine", engine)
 
     rendered_prompts = [p for p, _ in rendered_pairs]
@@ -177,6 +205,7 @@ def evaluate_tool_use(
             "engine": resolved_engine,
             "batch_size": batch_size,
             "max_new_tokens": max_new_tokens,
+            "enable_thinking": enable_thinking,
             "tool_render_mode": render_mode,
             "rendered_prompts_sha256": rendered_sha,
             "commit": _commit(),
@@ -184,6 +213,8 @@ def evaluate_tool_use(
             "wall_seconds": time.monotonic() - started,
         }
     )
+    if thinking_telemetry is not None:
+        metrics["thinking_telemetry"] = thinking_telemetry
 
     out_dir.mkdir(parents=True, exist_ok=True)
     pred_bytes = "".join(

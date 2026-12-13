@@ -1,0 +1,78 @@
+# Stage-1 Concise 3-Pass SFT LoRA (scripts/training/sft.py) — Track ft-inkling:
+# Thinking Machines Inkling-2-Mini (thinkingmachines/Inkling-2-Mini — 24 layers, layers 6-17 looped 3x;
+# 128 routed experts top-8, dequantized to ~52.8 GB BF16 on 1x 96GB+ GPU at EP=1).
+#
+# Strictly compliant with halo-private/examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml and
+# halo-private/agent-docs/models/inkling2.md#inkling-2-mini:
+#   - Text-tower-only transformers 5.24+ `.linear` regex including `relative_position_bias.linear`
+#     (excludes vision tower attention projections).
+#   - r=16, alpha=32, frozen routed experts (moe_balancing: none, frozen_quantized_experts: false).
+#   - Pinned chat template (`Thinking effort level: 0`), `assistant_message_template: "<|message_model|>"`,
+#     `train_on_completions_only: true`, `packing: false`, `max_length: 2560`, `lr: 2.0e-5`.
+#
+# Launch:
+#   CUDA_VISIBLE_DEVICES=0 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+#     python scripts/training/sft.py \
+#     competition/policyforge/recipes/inkling2-mini-e1-sft-clean.yaml \
+#     --dataset=data/inkling-clean-e1/inkling_e1_sft_clean.jsonl \
+#     --output_dir=runs/inkling-clean-e1/checkpoints
+
+# --- Model ---
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+pad_token: "<|endoftext|>"
+chat_template: competition/policyforge/recipes/inkling2-chat-template-pinned.jinja
+force_chat_template: true
+moe_balancing: none
+bf16: true
+use_liger_kernel: true
+
+# --- Parallelism & MoE (EP=1, experts dequantized to BF16 and kept frozen) ---
+expert_parallel_size: 1
+use_grouped_gemm: true
+frozen_quantized_experts: false
+
+# --- LoRA (text-tower attention incl. relative_position_bias .linear; r=16, alpha=32) ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+# --- Dataset (705-row clean Variant A + 64 C1 counterfactual overrides, 0 phase rows, 22-suite clean) ---
+dataset: data/inkling-clean-e1/inkling_e1_sft_clean.jsonl
+conversation_field: messages
+tools_field: tools_json
+assistant_message_template: "<|message_model|>"
+train_on_completions_only: true
+packing: false
+max_length: 2560
+remove_unused_columns: false
+
+# --- Training Schedule (effective batch 16; 705 rows -> ~44 steps/epoch, ~88 steps over 2 epochs) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 2
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+optim: adamw_torch_fused
+weight_decay: 0.0
+max_grad_norm: 1.0
+seed: 303
+data_seed: 303
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+# --- Checkpointing & Logging ---
+output_dir: checkpoints/inkling2-mini-e1-sft-clean
+save_strategy: epoch
+save_total_limit: 2
+save_only_model: true
+eval_strategy: "no"
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+enable_efficiency_metrics: false

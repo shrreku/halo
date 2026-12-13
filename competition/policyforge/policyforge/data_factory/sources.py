@@ -167,13 +167,20 @@ class Source:
 class Firewall:
     """Index the repository overlap audit's normalized exact matches and five-grams."""
 
-    def __init__(self, anchors: dict[str, list[str]], blocked_families=()):
+    def __init__(self, anchors: dict[str, list[str]], blocked_families=(), *,
+                 blocked_identifiers: dict[str, list[str]] | None = None):
         if any(not anchors.get(split) for split in EVAL_SPLITS):
             raise ValueError("overlap anchors must cover every evaluation split")
         self.receipt = {split: {"texts": len(anchors[split]),
                                 "sha256": hashlib.sha256(json_text(anchors[split]).encode()).hexdigest()}
                         for split in anchors}
         self._blocked_families = {words(family.replace("_", " ")) for family in blocked_families}
+        self._identifiers = defaultdict(set)
+        for split, identifiers in (blocked_identifiers or {}).items():
+            if split not in anchors:
+                raise ValueError(f"missing overlap suite for blocked identifiers: {split}")
+            for identifier in identifiers:
+                self._identifiers[identifier.casefold()].add(split)
         self._exact = defaultdict(set)
         self._inverted = defaultdict(list)
         self._sizes = {}
@@ -193,6 +200,8 @@ class Firewall:
         tokens = words(text)
         shingles = grams(tokens)
         hits = set(self._exact.get(tokens, ()))
+        if self._identifiers:
+            hits.update(split for token in set(tokens) for split in self._identifiers.get(token, ()))
         overlaps = Counter(key for shingle in shingles for key in self._inverted.get(shingle, ()))
         for key, shared in overlaps.items():
             size = self._sizes[key]
@@ -234,6 +243,8 @@ def check_firewall(firewall: Firewall, *texts: str, source: Source | None = None
 
     for text in texts:
         text = urllib.parse.unquote(text)
+        if getattr(firewall, "_sealed_sources", None) and firewall._sealed_sources.search(text):
+            raise FirewallError("fresh_dec12_realworld source")
         if _BLOCKED.search(text) or has_benchmark_identifier(text):
             raise FirewallError("blocked evaluation domain or benchmark marker")
         if any(int(a or b) in SEALED_EVAL_CFR_TITLES for a, b in _CFR_TITLE.findall(text)):
@@ -263,17 +274,92 @@ def _cached_fresh_blind_v3_fingerprints(seeds: tuple[int, ...]) -> dict:
     return get_fresh_blind_v3_fingerprints(seeds=seeds)
 
 
+@functools.lru_cache(maxsize=4)
+def _cached_fresh_blind_hard_v4_fingerprints(seeds: tuple[int, ...]) -> dict:
+    from policyforge.eval.fresh_blind_hard_v4 import get_fresh_blind_hard_v4_fingerprints
+
+    return get_fresh_blind_hard_v4_fingerprints(seeds=seeds)
+
+
+def _fresh_dec12(root: Path) -> list[dict]:
+    rel = Path("data/heldout/fresh_dec12_realworld/amendments.jsonl")
+    roots = [root.resolve()]
+    for parent in (roots[0], *roots[0].parents):
+        marker = parent / ".git"
+        if marker.exists():
+            roots.append(parent)
+            if marker.is_file():
+                gitdir = (parent / marker.read_text().strip().removeprefix("gitdir: ")).resolve()
+                common = gitdir / "commondir"
+                if common.is_file():
+                    roots.append((gitdir / common.read_text().strip()).resolve().parent)
+                elif gitdir.parent.name == "worktrees":
+                    roots.append(gitdir.parents[2])
+            break
+    for base in roots:
+        path = base / rel
+        if path.is_file():
+            pin = path.with_suffix(".sha256")
+            if pin.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() != pin.read_text().split()[0]:
+                raise FirewallError("fresh_dec12_realworld checksum mismatch")
+            rows = list(read_jsonl(path))
+            if len(rows) != 32 or len({row["id"] for row in rows}) != 32:
+                raise FirewallError("fresh_dec12_realworld requires 32 distinct records")
+            return rows
+    raise FirewallError(f"missing fresh_dec12_realworld firewall data: {rel}")
+
+
+def _sealed_identifiers(rows):
+    patterns = set()
+    for row in rows:
+        provenance = row["provenance"]
+        sections = re.findall(r"(\d+) CFR (Part )?([\w.-]+)", provenance["cfr_citation"])
+        if not sections or not provenance.get("source_url"):
+            raise FirewallError("incomplete fresh_dec12_realworld provenance")
+        for title, part, section in sections:
+            kind = "part" if part else "section"
+            patterns.add(rf"(?:\b{title}\s*C\.?F\.?R\.?\s*(?:§+|{kind})?\s*|"
+                         rf"title[-/]{title}\b[^\s#]*?{kind}[-=]){re.escape(section)}(?![\w-]|\.\d)")
+        for key in ("source_url", "html_url", "discovered_url"):
+            if url := provenance.get(key):
+                patterns.add(re.escape(urllib.parse.unquote(url).split("://")[-1].rstrip("/")))
+    return re.compile("|".join(sorted(patterns)), re.I)
+
+
 def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (101, 202, 303),
                   count: int = 120, *, extra_anchors: dict[str, list[str]] | None = None,
                   include_fresh_ecfr: bool = True,
                   include_fresh_blind_v3: bool = True,
+                  include_fresh_blind_hard_v4: bool = True,
+                  include_fresh_blind_v5: bool = True,
+                  include_periodic_probe: bool = True,
                   include_tool_use: bool = True) -> Firewall:
     """Collect eval anchors locally. No anchor text is used in a provider request."""
+    anchors, blocked_families, blocked_identifiers, sealed_sources, report_pin = collect_firewall_inputs(
+        root, benchmark_path, seeds, count, extra_anchors=extra_anchors,
+        include_fresh_ecfr=include_fresh_ecfr, include_fresh_blind_v3=include_fresh_blind_v3,
+        include_fresh_blind_hard_v4=include_fresh_blind_hard_v4, include_fresh_blind_v5=include_fresh_blind_v5,
+        include_periodic_probe=include_periodic_probe, include_tool_use=include_tool_use,
+    )
+    firewall = Firewall(anchors, blocked_families, blocked_identifiers=blocked_identifiers)
+    if sealed_sources is not None:
+        firewall._sealed_sources = sealed_sources
+    firewall.report_benchmark_pin = report_pin
+    return firewall
+
+
+def collect_firewall_inputs(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (101, 202, 303),
+                            count: int = 120, *, extra_anchors: dict[str, list[str]] | None = None,
+                            include_fresh_ecfr: bool = True, include_fresh_blind_v3: bool = True,
+                            include_fresh_blind_hard_v4: bool = True, include_fresh_blind_v5: bool = True,
+                            include_periodic_probe: bool = True, include_tool_use: bool = True) -> tuple:
+    """Collect canonical inputs for an offline overlap audit on the firewall side."""
     from policyforge.eval.compile import compiler_prompt
     from policyforge.eval.report_benchmarks import (
         ASSET_SUBDIR, STRICT_SUITES, asset_root, collect_anchors, load_assets,
     )
     from policyforge.eval.screen_v2 import load_screen_v2
+    from policyforge.eval.wave1_common import firewall_fingerprints
     from policyforge.world.generator import generate_scenarios
 
     from .policycompiler_eval import load_stage
@@ -282,6 +368,7 @@ def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (10
     report_anchors = collect_anchors(report_files)
     anchors = {split: [] for split in EVAL_SPLITS}
     blocked_families = set()
+    fresh_blind_v5_dir = root / "data/heldout/fresh_blind_v5"
     for split in ("dev", "dev-hard", "heldout"):
         split_seeds = seeds if split != "dev-hard" else tuple(dict.fromkeys((0, *seeds)))
         for seed in split_seeds:
@@ -292,7 +379,7 @@ def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (10
                     anchors[split].extend((version.text, compiler_prompt(version.compiler_view())))
         amendments = []
         for path in sorted((root / "data" / split).rglob("*.jsonl")):
-            if path.is_relative_to(root / ASSET_SUBDIR):
+            if path.is_relative_to(root / ASSET_SUBDIR) or path.is_relative_to(fresh_blind_v5_dir):
                 continue
             for row in read_jsonl(path):
                 if "old" in row and "new" in row and row.get("split") == split:
@@ -311,6 +398,14 @@ def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (10
         anchors[split].extend(text for amendment in amendments for text in amendment_texts(amendment))
     dataset = load_stage(benchmark_path)
     anchors["policycompiler"] = [row["policy_text"] for row in dataset["policies"]]
+    sealed_sources = None
+    if include_fresh_ecfr:
+        sealed = _fresh_dec12(root)
+        sealed_sources = _sealed_identifiers(sealed)
+        blocked_families.update(row["family"] for row in sealed)
+        anchors["fresh_dec12_realworld"] = [
+            text for row in sealed for text in amendment_texts(Amendment.from_dict(row))
+        ]
     for suite, rel in FRESH_ECFR_SUITES:
         fresh_ecfr_path = root / rel / "amendments.jsonl"
         if include_fresh_ecfr and fresh_ecfr_path.is_file():
@@ -323,6 +418,24 @@ def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (10
         fb_fp = _cached_fresh_blind_v3_fingerprints(tuple(seeds))
         blocked_families.update(fb_fp["families"])
         anchors.update(fb_fp["anchors"])
+    if include_fresh_blind_hard_v4:
+        fb4_fp = _cached_fresh_blind_hard_v4_fingerprints(tuple(seeds))
+        blocked_families.update(fb4_fp["families"])
+        anchors.update(fb4_fp["anchors"])
+    if include_fresh_blind_v5:
+        from policyforge.eval.fresh_blind_v5 import get_fresh_blind_v5_fingerprints
+
+        fb5_fp = get_fresh_blind_v5_fingerprints(fresh_blind_v5_dir if fresh_blind_v5_dir.exists() else None)
+        blocked_families.update(fb5_fp["families"])
+        anchors.update(fb5_fp["anchors"])
+    if include_periodic_probe:
+        probe_path = root / "runs/20261212-bounded-iter-study/internal_periodic_probe.jsonl"
+        if probe_path.is_file():
+            probe_amendments = [Amendment.from_dict(row) for row in read_jsonl(probe_path)]
+            blocked_families.update(amendment.family for amendment in probe_amendments)
+            anchors["periodic_probe_48"] = [
+                text for amendment in probe_amendments for text in amendment_texts(amendment)
+            ]
     if include_tool_use:
         from policyforge.eval.tool_use import tool_use_firewall_anchors
 
@@ -330,13 +443,18 @@ def load_firewall(root: Path, benchmark_path: Path, seeds: tuple[int, ...] = (10
     if missing := [suite for suite in STRICT_SUITES if not report_anchors.get(suite)]:
         raise ValueError("missing strict firewall anchors: " + ", ".join(missing))
     anchors.update(report_anchors)
+    blocked_identifiers = {}
+    for fingerprints in firewall_fingerprints():
+        anchors.update(fingerprints["anchors"])
+        blocked_families.update(fingerprints["families"])
+        identifiers = [*fingerprints["families"], *fingerprints.get("fields", ())]
+        if identifiers:
+            blocked_identifiers[fingerprints["suite"]] = identifiers
     if extra_anchors:
         if anchors.keys() & extra_anchors.keys():
             raise ValueError("additional anchors cannot replace canonical evaluation anchors")
         anchors.update(extra_anchors)
-    firewall = Firewall(anchors, blocked_families)
-    firewall.report_benchmark_pin = report_pin
-    return firewall
+    return anchors, blocked_families, blocked_identifiers, sealed_sources, report_pin
 
 
 def _ecfr_url(title: int, section: str, on: str, split: str) -> str:

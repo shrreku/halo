@@ -8,13 +8,14 @@ import inspect
 import json
 import math
 import os
+import re
 import tempfile
 import threading
 import time
 from contextlib import nullcontext
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import (HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler,
                             Request, build_opener)
@@ -317,13 +318,127 @@ GPT_OSS_MAX_MODEL_LEN = 8192
 VLLM_DEFAULT_MAX_MODEL_LEN_CAP = 16384
 INKLING2_LOOP_PAD_TOKEN = "<|endoftext|>"
 INKLING2_LOOP_EOS_TOKEN = "<|content_model_end_sampling|>"
-INKLING2_LOOP_STOP_TOKENS = (INKLING2_LOOP_EOS_TOKEN, "<|end_message|>", INKLING2_LOOP_PAD_TOKEN)
+INKLING2_LOOP_FINAL_PREFILL = "<|message_model|><|content_text|>"
+INKLING2_LOOP_STOP_TOKENS = (INKLING2_LOOP_EOS_TOKEN, INKLING2_LOOP_PAD_TOKEN)
 INKLING2_LOOP_FAMILIES = frozenset({"inkling2_loop", "inkling2_loop_text"})
 NEMOTRON_H_PAD_TOKEN = "<unk>"
 NEMOTRON_H_FAMILIES = frozenset({"nemotron_h", "nemotron_h_omni"})
 GEMMA4_FAMILIES = frozenset({"gemma4", "gemma4_text"})
 QWEN4_MOE_FAMILIES = frozenset({"qwen4_moe", "qwen4_moe_text"})
 _NEMOTRON_EXPERT_TARGETS = frozenset({"up_proj", "down_proj"})
+_THINK_TAG_RE = re.compile(r"</?think>")
+
+
+def prompt_opens_think(rendered_prompt: str) -> bool:
+    """Return True when a rendered chat prompt leaves a `<think>` tag open for generation."""
+    if not isinstance(rendered_prompt, str) or "<think>" not in rendered_prompt:
+        return False
+    last_open = rendered_prompt.rfind("<think>")
+    last_close = rendered_prompt.rfind("</think>")
+    return last_open > last_close
+
+
+def strip_thinking_blocks(text: str, *, starts_in_think: bool = False) -> tuple[str, dict[str, Any]]:
+    """Separate `<think>...</think>` blocks from final text and return `(final_text, telemetry)`.
+
+    Handles both explicit `<think>...</think>` spans and prompt-opened thinking
+    (where the rendered prompt ends with `<think>\\n` so the completion begins inside
+    thinking and emits only `</think>`). If a reply leaves `<think>` unclosed at EOF
+    (truncated inside thinking), returns `""` with `unclosed_think=True` so downstream
+    scorers never false-trigger `<tool_call>` or stray answers inside incomplete reasoning.
+    """
+    if not isinstance(text, str) or not text:
+        return "", {
+            "think_chars": 0,
+            "final_chars": 0,
+            "had_think_block": bool(starts_in_think),
+            "unclosed_think": bool(starts_in_think),
+            "think_block_count": 1 if starts_in_think else 0,
+        }
+
+    in_think = bool(starts_in_think)
+    had_think = bool(starts_in_think)
+    think_chars = 0
+    think_blocks = 1 if starts_in_think else 0
+    final_parts: list[str] = []
+    pos = 0
+
+    for match in _THINK_TAG_RE.finditer(text):
+        chunk = text[pos : match.start()]
+        tag = match.group(0)
+        if tag == "<think>":
+            if in_think:
+                think_chars += len(chunk) + len(tag)
+            else:
+                if chunk:
+                    final_parts.append(chunk)
+                in_think = True
+                had_think = True
+                think_blocks += 1
+        else:
+            if in_think:
+                think_chars += len(chunk)
+                in_think = False
+            elif not had_think:
+                prefix = "".join(final_parts) + chunk
+                final_parts.clear()
+                think_chars += len(prefix)
+                had_think = True
+                think_blocks += 1
+            else:
+                final_parts.append(chunk + tag)
+        pos = match.end()
+
+    tail = text[pos:]
+    if in_think:
+        think_chars += len(tail)
+        return "", {
+            "think_chars": think_chars,
+            "final_chars": 0,
+            "had_think_block": True,
+            "unclosed_think": True,
+            "think_block_count": think_blocks,
+        }
+
+    if tail:
+        final_parts.append(tail)
+
+    if not had_think:
+        return text, {
+            "think_chars": 0,
+            "final_chars": len(text),
+            "had_think_block": False,
+            "unclosed_think": False,
+            "think_block_count": 0,
+        }
+
+    final_text = "".join(final_parts).strip()
+    return final_text, {
+        "think_chars": think_chars,
+        "final_chars": len(final_text),
+        "had_think_block": True,
+        "unclosed_think": False,
+        "think_block_count": think_blocks,
+    }
+
+
+def strip_inkling_markers(text: str) -> str:
+    """Strip Inkling-2-Mini special channel/stop markers from raw decoded output."""
+    out = text
+    for marker in (INKLING2_LOOP_EOS_TOKEN, "<|end_content|>", "<|end_message|>", INKLING2_LOOP_PAD_TOKEN):
+        if marker in out:
+            out = out.split(marker, 1)[0]
+    return out.strip()
+
+
+def _maybe_apply_nemotron_h_peft_patches() -> bool:
+    """Register Halo's Nemotron-H Mamba2 out_proj LoRA patch before PeftModel.from_pretrained."""
+    try:
+        from halo.models.nemotron_h import apply_nemotron_h_patches
+    except ImportError:
+        return False
+    apply_nemotron_h_patches()
+    return True
 
 
 def _inkling_fallback_stop_token_ids(tokenizer) -> list[int]:
@@ -370,6 +485,10 @@ class _UnverifiedMinistralTemplate(ValueError):
     pass
 
 
+def _nemotron_thinking_enabled(obj: Any) -> bool:
+    return bool(getattr(obj, "nemotron_h", False) and os.environ.get("PF_NEMOTRON_ENABLE_THINKING") == "1")
+
+
 class _LocalChat:
     max_new_tokens = LOCAL_MAX_NEW_TOKENS
     replies_at_token_limit = 0
@@ -382,10 +501,56 @@ class _LocalChat:
     qwen4_moe = False
     _ministral_template_override: str | None = None
 
+    @property
+    def nemotron_thinking_enabled(self) -> bool:
+        return _nemotron_thinking_enabled(self)
+
+    def reset_thinking_telemetry(self) -> None:
+        self._thinking_records: list[dict[str, Any]] = []
+        self.last_thinking_stats: list[dict[str, Any]] = []
+
+    def thinking_telemetry(self) -> dict[str, Any]:
+        records = list(getattr(self, "_thinking_records", ()))
+        raw_tokens = [r["raw_tokens"] for r in records if isinstance(r.get("raw_tokens"), int)]
+        return {
+            "replies": len(records),
+            "had_think_block_count": sum(1 for r in records if r.get("had_think_block")),
+            "unclosed_think_count": sum(1 for r in records if r.get("unclosed_think")),
+            "think_chars_total": sum(int(r.get("think_chars", 0)) for r in records),
+            "final_chars_total": sum(int(r.get("final_chars", 0)) for r in records),
+            "raw_tokens_total": sum(raw_tokens) if raw_tokens else 0,
+        }
+
+    def _postprocess_nemotron_thinking(
+        self,
+        raw_texts: list[str],
+        rendered_prompts: list[str],
+        *,
+        raw_token_counts: list[int] | None = None,
+    ) -> list[str]:
+        records = getattr(self, "_thinking_records", None)
+        if records is None:
+            records = []
+            self._thinking_records = records
+        batch_stats: list[dict[str, Any]] = []
+        cleaned: list[str] = []
+        for idx, (raw, rendered) in enumerate(zip(raw_texts, rendered_prompts, strict=True)):
+            final_text, meta = strip_thinking_blocks(raw, starts_in_think=prompt_opens_think(rendered))
+            if raw_token_counts is not None and idx < len(raw_token_counts):
+                meta["raw_tokens"] = int(raw_token_counts[idx])
+            batch_stats.append(meta)
+            records.append(meta)
+            cleaned.append(final_text)
+        self.last_thinking_stats = batch_stats
+        return cleaned
+
     def _render(self, prompt: str) -> str:
+        return _LocalChat.render_messages(self, [{"role": "user", "content": prompt}])
+
+    def render_messages(self, messages: list[dict], *, tools: list[dict] | None = None) -> str:
         template_options = {}
         final_channel = False
-        if self.ministral_composite:
+        if getattr(self, "ministral_composite", False):
             # The native template uses today's date in its default system prompt.
             # Fix the clock so base, adapter and training prompts match across reruns.
             # Full SFT checkpoints already carry the verified pinned template.
@@ -396,24 +561,40 @@ class _LocalChat:
                 except ValueError as error:
                     raise _UnverifiedMinistralTemplate(str(error)) from None
             template_options["chat_template"] = template
-        elif self.muse_glimmer:
+        elif getattr(self, "muse_glimmer", False):
             template_options["chat_template"] = muse_glimmer_template()
             final_channel = True
-        elif self.gpt_oss:
+        elif getattr(self, "gpt_oss", False):
             # The hub template stamps today's date into the system block; pin it like Ministral's.
             raw_tpl = getattr(self.tokenizer, "chat_template", None)
             template_options["chat_template"] = eval_template(raw_tpl) if raw_tpl else gpt_oss_template()
-            final_channel = True
-        elif self.inkling2_loop:
+            effort_env = (os.environ.get("PF_GPTOSS_REASONING_EFFORT") or "").strip().lower()
+            if effort_env:
+                template_options["reasoning_effort"] = effort_env
+                final_channel = False
+            else:
+                final_channel = True
+        elif getattr(self, "inkling2_loop", False):
             # Inkling-2-Mini ignores enable_thinking=False and defaults to reasoning_effort=0.9.
             # Pass reasoning_effort="none" so eval emits "Thinking effort level: 0" matching training.
             template_options["reasoning_effort"] = "none"
+        if tools:
+            template_options["tools"] = tools
+            final_channel = False
+        enable_thinking = _nemotron_thinking_enabled(self)
         # Qwen3 supports this switch. Templates without a thinking mode ignore it.
         rendered = self.tokenizer.apply_chat_template(
-            [{"role": "user", "content": prompt}], tokenize=False,
-            add_generation_prompt=True, enable_thinking=False, **template_options,
+            messages, tokenize=False,
+            add_generation_prompt=True, enable_thinking=enable_thinking, **template_options,
         )
-        if final_channel and self.gpt_oss:
+        if not tools and getattr(self, "inkling2_loop", False) and not rendered.endswith(INKLING2_LOOP_FINAL_PREFILL):
+            rendered += INKLING2_LOOP_FINAL_PREFILL
+            return rendered
+        if getattr(self, "gpt_oss", False) and final_channel:
+            # Native low-effort Harmony templates (e.g. harmony_template_v3_low.jinja) let the model
+            # open its own concise analysis + final channel without forcing final-channel bypass.
+            if "Reasoning: low" in rendered:
+                return rendered
             if not rendered.endswith(GPT_OSS_GENERATION_PROMPT):
                 raise ValueError("gpt-oss prompt must end with the bare assistant header")
             return rendered + GPT_OSS_FINAL_CHANNEL
@@ -529,6 +710,8 @@ class TransformersBackend(_LocalChat):
             load_kwargs["attn_implementation"] = "sdpa"
         weights = model_class.from_pretrained(model, **load_kwargs)
         if adapter is not None:
+            if self.nemotron_h:
+                _maybe_apply_nemotron_h_peft_patches()
             from peft import PeftModel
 
             weights = PeftModel.from_pretrained(weights, str(adapter), local_files_only=True, token=False)
@@ -540,8 +723,15 @@ class TransformersBackend(_LocalChat):
         return _inkling_fallback_stop_token_ids(self.tokenizer)
 
     def generate(self, prompts: list[str], *, temperature: float = 0, seed: int = 0) -> list[str]:
+        strip_think = self.nemotron_thinking_enabled
+        if strip_think:
+            rendered_prompts = [self._render(prompt) for prompt in prompts]
+            encoded = [{"input_ids": self.tokenizer.encode(r, add_special_tokens=False)} for r in rendered_prompts]
+        else:
+            rendered_prompts = []
+            encoded = [{"input_ids": self._encode(prompt)} for prompt in prompts]
         batch = self.tokenizer.pad(
-            [{"input_ids": self._encode(prompt)} for prompt in prompts],
+            encoded,
             padding=True, return_attention_mask=True, return_tensors="pt",
         ).to(self.device)
         sampling = {"temperature": temperature, "top_k": 0, "top_p": 1.0} if temperature else {}
@@ -560,11 +750,12 @@ class TransformersBackend(_LocalChat):
                 pad_token_id=self.tokenizer.pad_token_id, **stop_kwargs, **sampling,
             )
         new_tokens = generated[:, batch["input_ids"].shape[1]:]
+        token_lists = new_tokens.tolist()
         eos_ids = set(eos if isinstance(eos, (list, tuple)) else [] if eos is None else [eos])
         self.replies_at_token_limit += sum(
-            _hits_token_limit(tokens, eos_ids, self.max_new_tokens) for tokens in new_tokens.tolist()
+            _hits_token_limit(tokens, eos_ids, self.max_new_tokens) for tokens in token_lists
         )
-        if self.gpt_oss:
+        if self.gpt_oss or self.inkling2_loop:
             raw_decoded = self.tokenizer.batch_decode(
                 new_tokens, skip_special_tokens=False,
                 clean_up_tokenization_spaces=False,
@@ -574,12 +765,17 @@ class TransformersBackend(_LocalChat):
             for text in raw_decoded:
                 if pad_tok:
                     text = text.replace(pad_tok, "")
-                cleaned.append(strip_harmony_channels(text))
+                cleaned.append(strip_harmony_channels(text) if self.gpt_oss else strip_inkling_markers(text))
             return cleaned
-        return self.tokenizer.batch_decode(
+        decoded = self.tokenizer.batch_decode(
             new_tokens, skip_special_tokens=True,
             clean_up_tokenization_spaces=False,
         )
+        if strip_think:
+            return self._postprocess_nemotron_thinking(
+                decoded, rendered_prompts, raw_token_counts=[len(t) for t in token_lists]
+            )
+        return decoded
 
 
 def _load_generation_stop_token_ids(model: Path) -> list[int]:
@@ -729,9 +925,15 @@ class VLLMBackend(_LocalChat):
             _configure_nemotron_pad_token(self.tokenizer)
         self.sampling_params = vllm.SamplingParams
         self._stop_token_ids = _load_generation_stop_token_ids(model)
-        if self.inkling2_loop and not self._stop_token_ids:
-            self._stop_token_ids = _inkling_fallback_stop_token_ids(self.tokenizer)
-        self._sampling_extra: dict = {"skip_special_tokens": False} if self.gpt_oss else {}
+        if self.inkling2_loop:
+            end_msg_id = self.tokenizer.convert_tokens_to_ids("<|end_message|>") if callable(getattr(self.tokenizer, "convert_tokens_to_ids", None)) else None
+            if end_msg_id is not None and end_msg_id in self._stop_token_ids:
+                self._stop_token_ids = [tid for tid in self._stop_token_ids if tid != end_msg_id]
+            if not self._stop_token_ids:
+                self._stop_token_ids = _inkling_fallback_stop_token_ids(self.tokenizer)
+        self._sampling_extra: dict = {"skip_special_tokens": False} if (self.gpt_oss or self.inkling2_loop) else {}
+        if self.inkling2_loop:
+            self._sampling_extra["include_stop_str_in_output"] = True
         if (
             len(self._stop_token_ids) > 1
             or ((self.gemma4 or self.inkling2_loop or self.qwen4_moe) and self._stop_token_ids)
@@ -740,16 +942,43 @@ class VLLMBackend(_LocalChat):
         self.params = self.sampling_params(temperature=0, max_tokens=self.max_new_tokens, **self._sampling_extra)
 
     def generate(self, prompts: list[str], *, temperature: float = 0, seed: int = 0) -> list[str]:
-        requests = [{"prompt_token_ids": self._encode(prompt)} for prompt in prompts]
+        rendered = [self._render(prompt) for prompt in prompts] if self.nemotron_thinking_enabled else []
+        tokens = ([self.tokenizer.encode(text, add_special_tokens=False) for text in rendered]
+                  if rendered else [self._encode(prompt) for prompt in prompts])
+        return self._generate_tokens(tokens, rendered, temperature=temperature, seed=seed)
+
+    def generate_messages(self, conversations: list[list[dict]], *,
+                          tools: list[list[dict] | None]) -> list[str]:
+        rendered = [self.render_messages(messages, tools=schema)
+                    for messages, schema in zip(conversations, tools, strict=True)]
+        tokens = [self.tokenizer.encode(text, add_special_tokens=False) for text in rendered]
+        return self._generate_tokens(tokens, rendered, preserve_tools=any(tools))
+
+    def _generate_tokens(self, tokens: list[list[int]], rendered_prompts: list[str], *,
+                         temperature: float = 0, seed: int = 0, preserve_tools: bool = False) -> list[str]:
+        strip_think = self.nemotron_thinking_enabled
+        requests = [{"prompt_token_ids": sequence} for sequence in tokens]
         params = self.params if not temperature else self.sampling_params(
             temperature=temperature, seed=seed, max_tokens=self.max_new_tokens, **self._sampling_extra,
         )
+        if preserve_tools:
+            params = self.sampling_params(temperature=0, max_tokens=self.max_new_tokens,
+                                          **{**self._sampling_extra, "skip_special_tokens": False})
         results = self.weights.generate(requests, params, lora_request=self.lora_request, use_tqdm=False)
         outputs = [result.outputs[0] for result in results]
         self.replies_at_token_limit += sum(len(result.token_ids) >= self.max_new_tokens for result in outputs)
+        if preserve_tools:
+            return [result.text for result in outputs]
         if self.gpt_oss:
             return [strip_harmony_channels(result.text) for result in outputs]
-        return [result.text for result in outputs]
+        if self.inkling2_loop:
+            return [strip_inkling_markers(result.text) for result in outputs]
+        texts = [result.text for result in outputs]
+        if strip_think:
+            return self._postprocess_nemotron_thinking(
+                texts, rendered_prompts, raw_token_counts=[len(result.token_ids) for result in outputs]
+            )
+        return texts
 
 
 def load_local_backend(model: str, adapter: Path | None, engine: str, *, expect_template_sha: str | None = None,

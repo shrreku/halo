@@ -2,24 +2,21 @@ schema: 1
 track: ft-inkling
 partner_tracks:
 - modal
-- nebius
 - openrouter
 - firecrawl
-- baseten
-title: "PolicyForge: execution-verified policy compilation with Inkling-2-Mini (stock 3-pass) via clean concise Halo SFT"
+- white-circle
+title: "PolicyForge: execution-verified policy compilation with Inkling-2-Mini (stock 3-pass) via zero-SFT EGCA-CISPO v2"
 description: >-
   PolicyForge compiles each version of an amended written policy once into an executable
   restricted-Python decide(case) rule without seeing evaluation cases, then executes both
   versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). For
   ft-inkling we post-train stock 3-pass thinkingmachines/Inkling-2-Mini in Halo 1.3.0 using
-  text-tower attention LoRA (r=16, alpha=32, transformers 5.24+ .linear regex including
-  relative_position_bias.linear, frozen routed experts, moe_balancing=none, pinned chat
-  template with Thinking effort level: 0, max_length=2560, packing=false,
-  train_on_completions_only=true, lr=2e-5) over our 100% CLEAN_ELIGIBLE concise SFT pack
-  (685 unique chosen-only rows from 593 H-018 controls + 48 H-021 tool anchors + 64
-  C1-verified counterfactual_overrides_v4; zero phase rows, zero dev-hard adaptation, zero
-  hits across the 22-suite canonical firewall + periodic probe), following a mandatory
-  train-only stop-token & final-channel parity check.
+  zero-SFT Trace-RL CISPO (EGCA-CISPO v2, max_steps=24, lr=1e-5 cosine, text-tower attention
+  LoRA r=16 alpha=16 including relative_position_bias.linear with NoRA init + EMA decay 0.95,
+  frozen routed experts, moe_balancing=none, Anchor-KL coef 0.04 on 64 clean anchors) over
+  our 22-group execution-verified integer-cents frontier pool (frontier_int_cents_egca_v2.jsonl,
+  SHA 0bf187f69c2f..., zero hits across the canonical evaluation firewall), replicated across
+  2 independent seeds (s303 855225a4... / s101 0251d946...).
   TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment three-seed B1, B6, and
   Tool-Use-80 retention metrics and public artifact pins.
 base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
@@ -27,7 +24,7 @@ run:
   command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-inkling/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec env HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python \"$script\" smoke --root /tmp/policyforge-ft-inkling --arm tuned --engine \"$eng\" \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
-  hardware: RTX 6000 PRO
+  hardware: H100
   minutes: null # TODO-FINAL [PENDING_FINAL_LOCK] measured smoke runtime in minutes
 result:
   metric: Family-macro B1 four-decision pair success across three fresh dev seeds
@@ -56,25 +53,22 @@ optimization:
   post: ''
 finetune:
   checkpoint: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face Inkling-2-Mini clean adapter repo and immutable 40-char revision"
-  recipe: competition/policyforge/recipes/inkling2-mini-e1-sft-clean.yaml
+  recipe: competition/policyforge/recipes/inkling2-mini-egca-cispo-v2.yaml
   command: >-
-    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py
-    competition/policyforge/recipes/inkling2-mini-e1-sft-clean.yaml
-    --dataset=/tmp/policyforge-ft-inkling/inkling_e1_sft_clean.jsonl
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/rl/trace_rl.py
+    competition/policyforge/recipes/inkling2-mini-egca-cispo-v2.yaml
+    --dataset=/tmp/policyforge-ft-inkling/frontier_arrow
+    --anchor_dataset=/tmp/policyforge-ft-inkling/anchor_kl_64_inkling_clean.jsonl
     --output_dir=/tmp/policyforge-ft-inkling/checkpoints
-    --report_to=none --learning_rate=2e-5 --num_train_epochs=2 --seed=303 --data_seed=303
-  dataset: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face PF-RealWorld Inkling-E1 clean dataset ID and immutable 40-char revision"
+    --report_to=none --learning_rate=1e-5 --max_steps=24 --seed=303 --data_seed=303
+  dataset: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face frontier_int_cents_egca_v2.jsonl + anchor_kl_64_inkling_clean.jsonl dataset ID and immutable 40-char revision"
   dataset_code: competition/policyforge/policyforge/data_factory/cli.py
   generated_with:
-  - "Deterministic: competition/policyforge/policyforge/data_factory/counterfactual_overrides_v4.py (C1-verified)"
-  - "Deterministic: competition/policyforge/policyforge/data_factory/tool_retention_anchors.py (CC0-1.0)"
-  - "Local: meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7"
-  - "Nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
-  - "Nebius: openai/gpt-oss-120b"
-  - "Baseten: deepseek-ai/DeepSeek-V4.1-Flash-1017"
-  - "Baseten: zai-org/GLM-5.4"
-  - "Baseten: moonshotai/Kimi-K3.1-Pro@no-thinking"
-  eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-inkling --arm both --suite core --seeds 303 101 202 --engine transformers"
+  - "Local: thinkingmachines/Inkling-2-Mini@5703cc202c340ac1bfcaa761345d5fd4cfc1d21c (on-policy frontier rollouts, C1-verified)"
+  - "OpenRouter: open-weight policy source & frontier amendment generators joined to V5 source receipts"
+  - "Firecrawl: public-sector policy sourcing (facts-only derivatives retained, NYPL withheld)"
+  - "White Circle: curation-time policy screening on V5 source amendments (0 calls during offline eval)"
+  eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-inkling --arm both --suite core --seeds 303 101 202 --engine vllm --warm-engine --batch-size 48"
   eval_data: >-
     Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world
     across seeds 303, 101, 202; sealed screen-v2 (24 amendments) and real-statutes-eval (17
@@ -84,10 +78,12 @@ finetune:
   post: "TODO-FINAL [PENDING_FINAL_LOCK] public X post URL linking to the public writeup"
 partner:
   used: >-
-    Modal (Halo Inkling-2-Mini 1x96GB/H200 stock 3-pass SFT smokes, training, and matched offline
-    evaluations), Nebius Token Factory (C1-verified open-weight teacher programs), Baseten
-    (open-weight teacher inference), OpenRouter (open-weight teacher breadth), and Firecrawl
-    (public-sector policy sourcing, facts-only derivatives retained, NYPL withheld).
+    Modal (2-seed stock 3-pass EGCA-CISPO v2 Trace-RL training and initial matched evals on
+    modal6), OpenRouter (open-weight V5 frontier source generation joined to 10 consumed
+    groups / 8 source amendments), Firecrawl (public-sector policy fetches, facts-only
+    derivatives retained, NYPL withheld), White Circle (curation-time screening passed on
+    V5 source amendments; zero calls during offline evaluation), and Vast.ai (1x H100 NVL
+    official Check #8 3-seed matched release evaluation in halo:vllm-0.34.0rc1.dev1133).
   url: "TODO-FINAL [PENDING_FINAL_LOCK] public writeup URL on Hugging Face Space or Lovable"
   video: ''
 final_review: false
@@ -124,7 +120,8 @@ extra:
   model: "thinkingmachines/Inkling-2-Mini"
   model_revision: "5703cc202c340ac1bfcaa761345d5fd4cfc1d21c"
   training_image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
-  eval_image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+  eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.34.0rc1.dev1133"
+  trajectories_opt_out: "true"
   eval_command_hopper_fallback: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-inkling --arm both --suite core --seeds 303 101 202 --engine transformers"
   blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
   fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"

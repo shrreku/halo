@@ -7,13 +7,13 @@
   "adapter": {
     "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public Inkling-2-Mini clean adapter Hub repo",
     "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char adapter revision",
-    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] adapter_model.safetensors SHA-256"
+    "sha256": "855225a42d8125ecbcdd42730a28e82d7a521e9efea8ced957320b984a7edd5d"
   },
   "training": {
     "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld Inkling-E1 clean Hub dataset ID",
     "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
-    "file": "inkling_e1_sft_clean.jsonl",
-    "sha256": "3ef4ee09645c0da558bb016f641aee645902caf77719445387f5aba5742bddab"
+    "file": "frontier_int_cents_egca_v2.jsonl",
+    "sha256": "0bf187f69c2fdf4e26e74b4baa302555287023d0c9d56f9e2c024ae602626a25"
   },
-  "template_sha256": "3ebdee4c866565562eebce76c30b5330e9d14e38698d1e1339924c13b6ba6486"
+  "template_sha256": "7f10e01ceebb2c1efd824cd02489ecba9cabadd483e62871fa6963f739bdace6"
 }

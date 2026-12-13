@@ -221,8 +221,8 @@ def check_gpu(min_gib: float) -> None:
     if len(output) != 1:
         raise ValueError("expected exactly one visible H200")
     name, mib = output[0].rsplit(",", 1)
-    if "H200" not in name or not positive(float(mib)) or float(mib) / 1024 < min_gib:
-        raise ValueError(f"expected one H200 with at least {min_gib} GiB VRAM")
+    if not any(tag in name for tag in ("H200", "H100")) or not positive(float(mib)) or float(mib) / 1024 < min_gib:
+        raise ValueError(f"expected one H200 or H100 with at least {min_gib} GiB VRAM")
 
 
 def check_disk(work_root: Path, hf_home: Path) -> None:
@@ -712,8 +712,10 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
-        if not positive(args.min_vram_gib) or args.min_vram_gib < 120.0:
-            raise ValueError("--min-vram-gib must be at least 120.0")
+        selected_arms = tuple(dict.fromkeys(args.arm)) if args.arm else tuple(RECIPE_STEMS)
+        min_required_vram = 120.0 if any(a in ("ft-gemma", "ft-meta") for a in selected_arms) else 75.0
+        if not positive(args.min_vram_gib) or args.min_vram_gib < min_required_vram:
+            raise ValueError(f"--min-vram-gib must be at least {min_required_vram}")
         if not args.dry_run:
             if not positive(args.soft_budget_sec):
                 raise ValueError("live batch requires a positive --soft-budget-sec")

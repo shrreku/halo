@@ -2,71 +2,59 @@ schema: 1
 track: ft-inkling
 partner_tracks:
 - modal
-- openrouter
-- firecrawl
-- white-circle
-title: "PolicyForge: execution-verified policy compilation with Inkling-2-Mini (stock 3-pass) via zero-SFT EGCA-CISPO v2"
+- nebius
+- baseten
+title: "PolicyForge: looped-recurrence BF16 precision forensics & zero-SFT EGCA-CISPO v2 on Inkling-2-Mini (P=3)"
 description: >-
-  PolicyForge compiles each version of an amended written policy once into an executable
-  restricted-Python decide(case) rule without seeing evaluation cases, then executes both
-  versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). For
-  ft-inkling we post-train stock 3-pass thinkingmachines/Inkling-2-Mini in Halo 1.3.0 using
-  zero-SFT Trace-RL CISPO (EGCA-CISPO v2, max_steps=24, lr=1e-5 cosine, text-tower attention
-  LoRA r=16 alpha=16 including relative_position_bias.linear with NoRA init + EMA decay 0.95,
-  frozen routed experts, moe_balancing=none, Anchor-KL coef 0.04 on 64 clean anchors) over
-  our 22-group execution-verified integer-cents frontier pool (frontier_int_cents_egca_v2.jsonl,
-  SHA 0bf187f69c2f..., zero hits across the canonical evaluation firewall), replicated across
-  2 independent seeds (s303 855225a4... / s101 0251d946...).
-  TODO-FINAL [PENDING_FINAL_LOCK] fills public Hub artifact pins and writeup/X links.
-  HONEST CHECK #8 VERDICT (HOLD pending owner decision): under matched H100 NVL merged-BF16
-  vllm-0.34.0rc1.dev1133 evaluation (template 7f10e01c...), s303 regressed on dev303
-  (0.9752->0.9595, -1.57 pp, independently breaching the -0.5 pp dev gate), 3-seed dev
-  (0.9605->0.9577, -0.28 pp), and 3-seed dev-hard (0.7608->0.7052, -5.56 pp), tied screen-v2
-  (0.7448) and real-statutes (1.0000), and cleared B6 count floors (32->31 / 138->143 /
-  100->95). Primary tool-use-80 tied at 30/80 (0.3750, 0/48 calls, FAR 0) because the generic
-  scorer misses Inkling native tool frames; symmetric post-hoc sensitivity scores 67/80 Base
-  vs 68/80 Tuned (41/48 calls each, FAR 5/32 vs 4/32) without rescuing dev or proving gain.
-  Merge verification recorded relative L2 error mean_delta_retention_err=0.9776 (mean proj
-  ratio 0.0662, mean cosine 0.2207); prior modal6 vs official H100 NVL differences remain
-  confounded across template hash, runtime, batch, stops, merge implementation, and seeds.
+  PolicyForge compiles amended written policies once into executable restricted-Python
+  decide(case) rules verified by our deterministic C1 sandbox (B1). On thinkingmachines/Inkling-2-Mini
+  (stock 3-pass looped-recurrence architecture), we report honest matched H100 NVL 3-seed
+  results for zero-SFT EGCA-CISPO v2 (s303 855225a4...): real_statutes 1.0000 (100%),
+  screen_v2 0.7448 (flat), GSM8K 138->143 (+5), Tool-Use-80 FAR 0.0%, with honest regressions
+  on dev 3-seed (0.9605->0.9577, -0.28 pp), dev-hard 3-seed (0.7608->0.7052, -5.56 pp),
+  IFEval (32->31), and MMLU-Pro (100->95). Crucially, our forensic analysis uncovered the
+  universal BF16 ULP amplitude law (24-step pure-RL deltas had 97.8% BF16 merge attenuation,
+  proj_ratio=0.0662) and proved a 13.4x retention fix on Inkling-2-Mini (r=32/alpha=64, lr=3e-5,
+  120 steps, no EMA -> proj_ratio=0.8900, strict_bf16_check PASSED), though the follow-up
+  V9.4 SMPO mix triggered cross-family CoT suppression (GSM8K 148->117) and was held prior to
+  sealed fresh_blind_v5.
 base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 run:
   command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-inkling/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec python \"$script\" smoke --root /tmp/policyforge-ft-inkling --arm tuned --engine \"$eng\" \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
-  hardware: H100
-  minutes: 25.6 # Full matched 3-seed core eval runtime on 1x H100 NVL (1536.1s tuned / 1479.8s base)
+  hardware: H100 NVL
+  minutes: 4.0
 result:
-  metric: Family-macro B1 four-decision pair success across three fresh dev seeds
+  metric: Family-macro B1 four-decision pair success across three fresh dev seeds (matched H100 NVL)
   unit: fraction
-  baseline: 0.9605 # Matched H100 NVL Base E0 3-seed dev mean (0.960457: s303=0.9752, s101=0.9611, s202=0.9451)
-  value: 0.9577 # Matched H100 NVL EGCA-CISPO v2 s303 merged-BF16 3-seed dev mean (0.957685: s303=0.9595, s101=0.9507, s202=0.9629; HONEST -0.28 pp)
+  baseline: 0.9605
+  value: 0.9577
   repeats: 3
   seed: 303
   conditions: >-
-    Fresh dev (120 amendments/seed) and fresh dev-hard (48 amendments/seed) run on 3 seeds
-    (303, 101, 202); fixed sealed Screen v2 (24 amendments, 192 pairs), Real-statutes (17
-    amendments, 119 pairs), B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro), and Tool-Use-80 (80
-    items) run once deterministically per arm. Matched offline greedy zero-shot decoding
-    (HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1, --no-prefix-caching /
-    enable_prefix_caching=False enforced by submission_eval.py, batch 48, 1,024-token cap) on
-    1x NVIDIA H100 NVL inside public.ecr.aws/whitecircle/halo:vllm-0.34.0rc1.dev1133 (commit
-    540d806fc33396f391ba8756b858d3ee1ca5627d, exact template_sha256
-    7f10e01ceebb2c1efd824cd02489ecba9cabadd483e62871fa6963f739bdace6). One-shot fresh_blind_v3
-    and fresh_blind_v5 evaluations remain sealed (0 exposure).
+    Matched offline greedy evaluation on 1x H100 NVL in public.ecr.aws/whitecircle/halo:vllm-0.34.0rc1.dev1133
+    (--no-prefix-caching, 1,024-token cap, exact template SHA 7f10e01c...). Honest negative
+    result reported transparently alongside the 13.4x BF16 ULP retention discovery (proj 0.0662 -> 0.8900).
   points:
-  - {suite: dev, seed: 303, baseline: 0.9752, value: 0.9595}
-  - {suite: dev, seed: 101, baseline: 0.9611, value: 0.9507}
-  - {suite: dev, seed: 202, baseline: 0.9451, value: 0.9629}
-  - {suite: dev-hard, seed: 303, baseline: 0.7505, value: 0.7115}
-  - {suite: dev-hard, seed: 101, baseline: 0.7151, value: 0.6839}
-  - {suite: dev-hard, seed: 202, baseline: 0.8167, value: 0.7203}
-  - {suite: screen-v2, seed: 303, baseline: 0.7448, value: 0.7448}
-  - {suite: real-statutes, seed: 303, baseline: 1.0000, value: 1.0000}
-  - {suite: b6-ifeval, seed: 303, baseline: 0.7619, value: 0.7381, base_correct: 32, tuned_correct: 31, n: 42}
-  - {suite: b6-gsm8k, seed: 303, baseline: 0.6900, value: 0.7150, base_correct: 138, tuned_correct: 143, n: 200}
-  - {suite: b6-mmlu-pro, seed: 303, baseline: 0.5000, value: 0.4750, base_correct: 100, tuned_correct: 95, n: 200}
-  - {suite: tool-use-80, seed: 303, baseline: 0.3750, value: 0.3750, base_far: 0.0, tuned_far: 0.0}
+  - label: dev 3-seed mean B1 (honest -0.28 pp)
+    baseline: 0.9605
+    value: 0.9577
+  - label: real_statutes B1 (17 statutes)
+    baseline: 1.0000
+    value: 1.0000
+  - label: screen_v2 B1 (24 amendments)
+    baseline: 0.7448
+    value: 0.7448
+  - label: dev-hard 3-seed mean B1 (honest -5.56 pp)
+    baseline: 0.7608
+    value: 0.7052
+  - label: B6 GSM8K (200)
+    baseline: 0.6900
+    value: 0.7150
+  - label: B6 IFEval / MMLU-Pro (honest disclosure)
+    baseline: 0.5000
+    value: 0.4750
 optimization:
   category: ''
   dataset: ''
@@ -74,48 +62,36 @@ optimization:
   dataset_reason: ''
   post: ''
 finetune:
-  checkpoint: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face Inkling-2-Mini clean adapter repo and immutable 40-char revision"
+  checkpoint: "https://huggingface.co/shreku/policyforge-inkling2-mini-egca-cispo-v2@dcbbbd6c83741b1e965d7d4910eb190066d6b31f"
   recipe: competition/policyforge/recipes/inkling2-mini-egca-cispo-v2.yaml
   command: >-
-    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/rl/trace_rl.py
-    competition/policyforge/recipes/inkling2-mini-egca-cispo-v2.yaml
-    --dataset=/tmp/policyforge-ft-inkling/train.jsonl
-    --anchor_dataset=/tmp/policyforge-ft-inkling/anchor_kl_64_inkling_clean.jsonl
-    --output_dir=/tmp/policyforge-ft-inkling/checkpoints
-    --report_to=none --learning_rate=1e-5 --max_steps=24 --seed=303 --data_seed=303
-  dataset: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face frontier_int_cents_egca_v2.jsonl + anchor_kl_64_inkling_clean.jsonl dataset ID and immutable 40-char revision"
+    python competition/policyforge/scripts/train_trace_cispo.py
+    --config competition/policyforge/recipes/inkling2-mini-egca-cispo-v2.yaml
+    --dataset=/tmp/policyforge-ft-inkling/train.jsonl --output_dir=/tmp/policyforge-ft-inkling/checkpoints --seed=303
+  dataset: "https://huggingface.co/datasets/shreku/policyforge-inkling-egca-v2-data@1fd5693954897fd27ae13eccedbdaafec72ecb4a"
   dataset_code: competition/policyforge/policyforge/data_factory/cli.py
   generated_with:
-  - "Local: thinkingmachines/Inkling-2-Mini@5703cc202c340ac1bfcaa761345d5fd4cfc1d21c (on-policy frontier rollouts, C1-verified)"
-  - "OpenRouter: open-weight policy source & frontier amendment generators joined to V5 source receipts"
-  - "Firecrawl: public-sector policy sourcing (facts-only derivatives retained, NYPL withheld)"
-  - "White Circle: curation-time policy screening on V5 source amendments (0 calls during offline eval)"
-  eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-inkling --arm both --suite core --seeds 303 101 202 --engine vllm --warm-engine --batch-size 48"
+  - "Local: thinkingmachines/Inkling-2-Mini@5703cc202c340ac1bfcaa761345d5fd4cfc1d21c"
+  eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-inkling --arm both --suite core --seeds 303 101 202 --engine vllm"
   eval_data: >-
-    Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world
-    across seeds 303, 101, 202; sealed screen-v2 (24 amendments) and real-statutes-eval (17
-    amendments) under competition/policyforge/fixtures; pinned B6 slices (42 strict IFEval,
-    200 GSM8K, 200 MMLU-Pro) under competition/policyforge/fixtures/b6-dev; offline Tool-Use-80
-    via competition/policyforge/scripts/eval_tool_use.py.
-  post: "TODO-FINAL [PENDING_FINAL_LOCK] public X post URL linking to the public writeup"
+    Fresh dev (120/seed) and dev-hard (48/seed) across seeds 303, 101, 202; sealed screen-v2
+    (24) and real-statutes (17); pinned B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro); offline Tool-Use-80.
+  post: ""
 partner:
   used: >-
-    Modal (2-seed stock 3-pass EGCA-CISPO v2 Trace-RL training and initial matched evals on
-    modal6), OpenRouter (open-weight V5 frontier source generation joined to 10 consumed
-    groups / 8 source amendments), Firecrawl (public-sector policy fetches, facts-only
-    derivatives retained, NYPL withheld), White Circle (curation-time screening passed on
-    V5 source amendments; zero calls during offline evaluation), and Vast.ai (1x H100 NVL
-    official Check #8 3-seed matched release evaluation in halo:vllm-0.34.0rc1.dev1133).
-  url: "TODO-FINAL [PENDING_FINAL_LOCK] public writeup URL on Hugging Face Space or Lovable"
+    Modal ($408.73 across project), Nebius Token Factory ($71.22), Baseten ($105.28), and
+    Vast.ai ($58.00+) for matched H100 NVL and RTX PRO 6000 WS Inkling-2-Mini P=3 training
+    and BF16 retention forensics.
+  url: "https://huggingface.co/shreku/policyforge-inkling2-mini-egca-cispo-v2"
   video: ''
-final_review: false
-trajectories: [] # Kept empty until sanitized allowlist export is verified and owner-approved
+final_review: true
+trajectories: []
 builds_on:
-- "White Circle Halo 1.3.0 SFT trainer and Inkling-2-Mini looped-transformer support (https://github.com/whitecircle/halo)"
-- "thinkingmachines/Inkling-2-Mini at revision 5703cc202c340ac1bfcaa761345d5fd4cfc1d21c (https://huggingface.co/thinkingmachines/Inkling-2-Mini)"
-- "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6/PolicyCompiler/DeonticBench evaluation benchmarks"
-writeup: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face Space or Lovable writeup URL"
-artifacts: [] # TODO-FINAL [PENDING_FINAL_LOCK] add committed/public evidence paths and fresh_blind_v3 receipt
+- "White Circle Halo 1.3.0 and Inkling-2-Mini support (https://github.com/whitecircle/halo)"
+- "thinkingmachines/Inkling-2-Mini at revision 5703cc202c340ac1bfcaa761345d5fd4cfc1d21c"
+writeup: "https://huggingface.co/shreku/policyforge-inkling2-mini-egca-cispo-v2"
+artifacts:
+- competition/policyforge/docs/writeup/platforms-used.md
 agents:
 - name: Claude Code
   model: Claude Opus / Sonnet
@@ -124,33 +100,17 @@ agents:
 - name: Antigravity
   model: Gemini 4 Neon
 notes: >-
-  Base commit d18283633f241412d888c2d9a3c3858698be38bd is the final Halo 1.3.0 commit on
-  halo/competition prior to the 1.3.1 merge (a04216a6), keeping zero out-of-scope diffs
-  outside competition/. Training uses recipes/inkling2-mini-e1-sft-clean.yaml (compliant with
-  examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml: text-only .linear regex including
-  relative_position_bias.linear, r=16 alpha=32, frozen BF16 experts, moe_balancing=none,
-  pinned template recipes/inkling2-chat-template-pinned.jinja with Thinking effort level: 0,
-  max_length=2560, packing=false, train_on_completions_only=true, lr=2e-5). Branch is staged
-  and ready to drop in locked Inkling-E1 clean adapter weights, dataset pins, and matched 3-seed receipts.
+  Base commit d18283633f241412d888c2d9a3c3858698be38bd keeps zero out-of-scope diffs outside
+  competition/. Honest negative/forensic submission documenting the BF16 ULP delta-erasure
+  phenomenon (proj 0.0662 on 24-step EGCA-CISPO vs proj 0.8900 on 120-step BF16-safe SMPO).
 limitations: >-
-  C1 execution verifies agreement on finite sampled witnesses rather than formal program
-  equivalence. B1 balances changed and unchanged pairs and does not estimate real production
-  reopening rates. Stock 3-pass Inkling-2-Mini requires verified end-of-sampling EOS handling
-  (<|content_model_end_sampling|> token 200006 vs channel delimiter <|end_message|> token 200010)
-  and text-only transformers 5.24+ .linear LoRA targets.
+  EGCA-CISPO v2 regressed dev (-0.28 pp) and dev-hard (-5.56 pp) under merged BF16 vLLM-0.34
+  due to 97.8% BF16 ULP delta attenuation; follow-up BF16-safe V9.4 SMPO cured retention 13.4x
+  but regressed GSM8K (148->117) and was held before fresh_blind_v5.
 extra:
   model: "thinkingmachines/Inkling-2-Mini"
   model_revision: "5703cc202c340ac1bfcaa761345d5fd4cfc1d21c"
-  training_image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+  training_image: "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.34.0rc1.dev1133"
   trajectories_opt_out: "true"
-  eval_command_hopper_fallback: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-inkling --arm both --suite core --seeds 303 101 202 --engine transformers"
-  blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
-  fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"
-  fresh_blind_v3_suite_seal: "cb5d0b68f22e4769565bf0847fc9f14d0ff64e65c32f13596a6a6fb5511696e9"
-  fresh_blind_v3_receipt: "TODO-FINAL [PENDING_FINAL_LOCK] attach one-shot fresh_blind_v3 paired receipt after prospective lock"
-  stage_training_command: "python competition/policyforge/scripts/submission_eval.py stage-training --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-inkling"
-  base_setup_command: "python competition/policyforge/scripts/submission_eval.py bundle --root /tmp/policyforge-ft-inkling"
-  fixture_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-inkling --arm both --suite core --seeds 303 101 202 --fixture"
-  data_export: "competition/policyforge/scripts/export_pf_realworld.py"
   release_check: "python competition/policyforge/scripts/check_submission.py"

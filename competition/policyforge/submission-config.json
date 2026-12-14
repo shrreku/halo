@@ -5,13 +5,13 @@
     "revision": "5703cc202c340ac1bfcaa761345d5fd4cfc1d21c"
   },
   "adapter": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public Inkling-2-Mini clean adapter Hub repo",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char adapter revision",
+    "repo": "shreku/policyforge-inkling2-mini-egca-cispo-v2",
+    "revision": "dcbbbd6c83741b1e965d7d4910eb190066d6b31f",
     "sha256": "855225a42d8125ecbcdd42730a28e82d7a521e9efea8ced957320b984a7edd5d"
   },
   "training": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld Inkling-E1 clean Hub dataset ID",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
+    "repo": "shreku/policyforge-inkling-egca-v2-data",
+    "revision": "1fd5693954897fd27ae13eccedbdaafec72ecb4a",
     "file": "frontier_int_cents_egca_v2.jsonl",
     "sha256": "0bf187f69c2fdf4e26e74b4baa302555287023d0c9d56f9e2c024ae602626a25"
   },

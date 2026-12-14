@@ -57,7 +57,7 @@ finetune:
   command: >-
     torchrun --nproc_per_node=1 scripts/training/sft.py
     competition/policyforge/recipes/nemotron-3.5-lightning-e1-sft.yaml
-    --dataset=/tmp/policyforge-ft-nemotron/nemotron_e1_sft_clean.jsonl
+    --dataset=/tmp/policyforge-ft-nemotron/train.jsonl
     --output_dir=/tmp/policyforge-ft-nemotron/checkpoints
     --report_to=none --learning_rate=4.5e-5 --num_train_epochs=2 --seed=303 --data_seed=303
   dataset: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face PF-RealWorld Nemotron-E1 clean dataset ID and immutable 40-char revision"
@@ -121,7 +121,7 @@ extra:
   training_image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
   trajectories_opt_out: "true"
-  eval_command_hopper_fallback: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-nemotron --arm both --suite core --seeds 303 101 202 --engine transformers"
+  eval_command_hopper_fallback: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-nemotron --arm both --suite core --seeds 303 101 202 --engine transformers"
   blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
   fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"
   fresh_blind_v3_suite_seal: "cb5d0b68f22e4769565bf0847fc9f14d0ff64e65c32f13596a6a6fb5511696e9"

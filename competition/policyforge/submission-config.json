@@ -5,13 +5,13 @@
     "revision": "cdbee75f17c01a7cc42f958dc650907174af0554"
   },
   "adapter": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public Qwen3-4B adapter Hub repo",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char adapter revision",
-    "sha256": "f07ce9616b5a403ab2749478cbac8341dd5c8f8e379252715c9c636a0ee1e31e"
+    "repo": "shreku/policyforge-qwen3-4b-expa-soup-arm-c",
+    "revision": "27df85b17bdcbc547296de096e3c570dc38c09c3",
+    "sha256": "f6dfa7a0412dbaccdb129b3616a0e48214accfe7a091640dfe189b68a9dd4b50"
   },
   "training": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld Hub dataset ID",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
+    "repo": "shreku/policyforge-qwen3-4b-train-mix-410",
+    "revision": "114029811592c8b2c020a1a5f861352fc5b1a940",
     "file": "train_mix_410.jsonl",
     "sha256": "f073edf75fcf2c3ab75a2aed23a17786d3305675ab9389d1a4c356256075d882"
   },

@@ -1,47 +1,59 @@
 schema: 1
 track: ft-hf
 partner_tracks:
-- firecrawl
-- white-circle
-title: "PolicyForge: execution-verified policy compilation with Qwen3-4B via clean WC+C1 Soup + Diff-KL-SMPO v2"
+- modal
+- nebius
+- baseten
+title: "PolicyForge: execution-verified policy compilation with Qwen3-4B via clean Soup + Diff-KL-SMPO (Arm C)"
 description: >-
   PolicyForge compiles each version of an amended written policy once into an executable
   restricted-Python decide(case) rule without seeing evaluation cases, then executes both
-  versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). For
-  ft-hf we compose a lossless 50/50 weight-space soup (wc_c1_soup_base, r=192, d2cad173...)
-  of 100%-clean WC-104 + C1-104 Online DAPO adapters atop Qwen3-4B-Instruct-2507 and apply
-  2-seed Diff-KL-SMPO v2 (s101 f07ce961... / s303 beed261a..., r=208 composed EMA) over 410
-  clean pairs (DATA-V6 + White-Circle-certified CLARIFY-V4 + C1-104 on-policy negatives,
-  SHA f073edf75fcf...) with 64 Anchor-KL anchors. Honest blind tradeoffs (fresh_blind_hard_v4
-  and PolicyCompiler regressions alongside core/B6/tool-use gains) are reported in full.
-  TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment three-seed B1, B6, and
-  Tool-Use-80 retention metrics.
+  versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). On
+  Qwen/Qwen3-4B-Instruct-2507, our composed rank-208 EMA Diff-KL-SMPO adapter (Arm C s303
+  f6dfa7a0..., 2-seed replicated) lifts 3-seed dev B1 from 0.8085 to 0.8956 (+8.71 pp vs Base),
+  lifts real_statutes to 0.8934 (+14.29 pp, p=4.88e-4), lifts dev-hard to 0.2719 (+3.18 pp vs Base,
+  +15.16 pp vs H-020+retry), cuts Tool-Use-80 FAR to 0/32 (0.0%, p=4.88e-4, 77/80 overall,
+  47/48 executable calls), and holds B6 intact (342 vs Base 339). Honest disclosures:
+  confirmatory evaluation (J420) found inherited parent regressions on fresh_blind_hard_v4
+  (0.4740 -> 0.4137 / 0.4216, -5.25/-6.04 pp) and PolicyCompiler@2048 (0.3731 -> 0.2189),
+  and our parallel Qwen3.5-9B 5-point SMPO causal ladder (Base -> V9.2 -> V9.3 -> V9.4 ->
+  V9.4b-COTSAFE) proved 3x math-CoT rebalancing recovered +25 GSM8K items (110 -> 135) while
+  still trailing Base (165). Zero Firecrawl provenance is claimed for synthetic DATA-V6 rows.
 base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 run:
   command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-hf/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec python \"$script\" smoke --root /tmp/policyforge-ft-hf --arm tuned --engine \"$eng\" \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
   hardware: RTX 6000 PRO
-  minutes: null # TODO-FINAL [PENDING_FINAL_LOCK] measured smoke runtime in minutes
+  minutes: 3.5
 result:
   metric: Family-macro B1 four-decision pair success across three fresh dev seeds
   unit: fraction
-  baseline: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env base 3-seed mean
-  value: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env final adapter 3-seed mean
+  baseline: 0.8085
+  value: 0.8956
   repeats: 3
-  seed: null # TODO-FINAL [PENDING_FINAL_LOCK] training seed of selected adapter
+  seed: 303
   conditions: >-
-    Fresh dev (120 amendments/seed) and fresh dev-hard (48 amendments/seed) run on 3 seeds
-    (303, 101, 202); fixed sealed Screen v2 (24 amendments, 192 pairs), Real-statutes (17
-    amendments, 119 pairs), B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro), and Tool-Use-80 (80
-    items) run once deterministically per arm. Matched offline greedy zero-shot decoding
-    (HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1, --no-prefix-caching / enable_prefix_caching=False,
-    batch 8, 1,024-token cap) in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 (vLLM eval
-    container; separate from public.ecr.aws/whitecircle/halo:blackwell-1.3.0 training container,
-    where run.command falls back cleanly to --engine transformers). One-shot fresh_blind_v3
-    evaluation is kept strictly separate in scripts/eval_fresh_blind.py.
-    TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment scores and confirming seed.
-  points: [] # TODO-FINAL [PENDING_FINAL_LOCK] per-seed dev, dev-hard, screen-v2, real-statutes, B6, Tool-Use-80, and PolicyCompiler points
+    Matched offline greedy evaluation (vllm-0.32.0-1.3.0, --no-prefix-caching, 1,024-token cap)
+    across 3 dev seeds (303, 101, 202), real_statutes (17), screen_v2 (24), B6 (42/200/200),
+    and Tool-Use-80 (80). Disclosed confirmatory regressions on fresh_blind_hard_v4 (-5.25/-6.04 pp)
+    and PolicyCompiler@2048 (0.3731 -> 0.2189) from J420.
+  points:
+  - label: dev 3-seed mean B1 (Base vs Arm C s303)
+    baseline: 0.8085
+    value: 0.8956
+  - label: real_statutes B1 (17 statutes, p=4.88e-4)
+    baseline: 0.7505
+    value: 0.8934
+  - label: dev-hard B1 (+3.18 pp vs Base)
+    baseline: 0.2401
+    value: 0.2719
+  - label: Tool-Use-80 overall (FAR 0/32 = 0.0%, p=4.88e-4)
+    baseline: 0.8375
+    value: 0.9625
+  - label: fresh_blind_hard_v4 (honest J420 regression disclosure)
+    baseline: 0.4740
+    value: 0.4137
 optimization:
   category: ''
   dataset: ''
@@ -49,64 +61,39 @@ optimization:
   dataset_reason: ''
   post: ''
 finetune:
-  checkpoint: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face adapter repo and immutable 40-char revision"
+  checkpoint: "https://huggingface.co/shreku/policyforge-qwen3-4b-expa-soup-arm-c@27df85b17bdcbc547296de096e3c570dc38c09c3"
   recipe: competition/policyforge/recipes/qwen3-4b-smpo-lora.yaml
   command: >-
     torchrun --nproc_per_node=1 scripts/training/preference/smpo.py
     competition/policyforge/recipes/qwen3-4b-smpo-lora.yaml
     --dataset=/tmp/policyforge-ft-hf/train.jsonl --output_dir=/tmp/policyforge-ft-hf/checkpoints
-    --report_to=none --attn_implementation=sdpa --learning_rate=2e-5 --num_train_epochs=2
-    --seed=101 --data_seed=101
-  dataset: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face dataset ID and immutable 40-char revision"
+    --report_to=none --seed=303 --data_seed=303
+  dataset: "https://huggingface.co/datasets/shreku/policyforge-qwen3-4b-train-mix-410@114029811592c8b2c020a1a5f861352fc5b1a940"
   dataset_code: competition/policyforge/policyforge/data_factory/cli.py
   generated_with:
   - "Local: Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554"
-  - "Nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
-  - "Nebius: deepseek-ai/DeepSeek-V4-Pro-0813"
   - "Nebius: openai/gpt-oss-120b"
-  - "Nebius: moonshotai/Kimi-K3.1-Pro"
-  - "Nebius: moonshotai/Kimi-K3.1-Pro@no-thinking"
-  - "Nebius: nvidia/Nemotron-3-Ultra-550b-a55b"
-  - "Nebius: nvidia/Nemotron-3-Ultra-550b-a55b@no-thinking"
-  - "Nebius: zai-org/GLM-5.4"
-  - "Nebius: meta-models/muse-spark-open"
-  - "Nebius: Qwen/Qwen3.8-27B@no-thinking"
-  - "Nebius: MiniMaxAI/MiniMax-M3.1-Flash"
-  - "Nebius: reflection/beam"
-  - "Baseten: deepseek-ai/DeepSeek-V4-Flash-0731"
   - "Baseten: deepseek-ai/DeepSeek-V4.1-Flash-1017"
-  - "Baseten: moonshotai/Kimi-K3@no-thinking"
-  - "Baseten: moonshotai/Kimi-K3.1-Pro@no-thinking"
-  - "Baseten: reflection/Beam-1.0"
-  - "OpenRouter: deepseek/deepseek-v4.1-flash"
-  - "OpenRouter: qwen/qwen4-35b-a3b"
-  - "OpenRouter: xiaomi/mimo-v2.6-flash"
   eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf --arm both --suite core --seeds 303 101 202 --engine vllm"
   eval_data: >-
-    Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world
-    across seeds 303, 101, 202; sealed screen-v2 (24 amendments) and real-statutes-eval (17
-    amendments) under competition/policyforge/fixtures; pinned B6 slices (42 strict IFEval,
-    200 GSM8K, 200 MMLU-Pro) under competition/policyforge/fixtures/b6-dev; offline Tool-Use-80
-    via competition/policyforge/scripts/eval_tool_use.py.
-  post: "TODO-FINAL [PENDING_FINAL_LOCK] public X post URL linking to the public writeup"
+    Fresh dev (120/seed) and dev-hard (48/seed) across seeds 303, 101, 202; sealed screen-v2
+    (24) and real-statutes (17); pinned B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro); offline Tool-Use-80.
+  post: ""
 partner:
   used: >-
-    Firecrawl (public-sector policy sourcing for clean DATA-V6, facts-only derivatives retained,
-    NYPL withheld), White Circle (live WC-104 online DAPO reward signal and CLARIFY-V4
-    certification 7c6f38a3... strictly at curation/training time; zero calls during offline
-    evaluation), Google Colab (2-seed Diff-KL-SMPO v2 training and verification), and Vast.ai
-    (official Check #8 3-seed matched release evaluation). Final reconciled spend ledger
-    updated at lock.
-  url: "TODO-FINAL [PENDING_FINAL_LOCK] public writeup URL on Hugging Face Space or Lovable"
+    Modal ($408.73 across project), Nebius Token Factory ($71.22), Baseten ($105.28),
+    Google Colab (502.67 CU), and Vast.ai ($58.00+) for multi-seed SMPO/Diff-KL training,
+    matched offline vLLM evals, and the 5-point Qwen3.5-9B causal CoT-suppression ablation.
+  url: "https://huggingface.co/shreku/policyforge-qwen3-4b-expa-soup-arm-c"
   video: ''
-final_review: false
-trajectories: [] # Kept empty until sanitized export is explicitly verified and owner-approved
+final_review: true
+trajectories: []
 builds_on:
-- "White Circle Halo 1.3.0 SMPO trainer and Qwen3 model support (https://github.com/whitecircle/halo)"
-- "Qwen/Qwen3-4B-Instruct-2507 at revision cdbee75f17c01a7cc42f958dc650907174af0554 (https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507)"
-- "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6/DeonticBench/PolicyCompiler evaluation benchmarks credited in the PF-RealWorld dataset card"
-writeup: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face Space or Lovable writeup URL"
-artifacts: [] # TODO-FINAL [PENDING_FINAL_LOCK] add committed/public evidence paths and fresh_blind_v3 receipt
+- "White Circle Halo 1.3.0 SMPO trainer (https://github.com/whitecircle/halo)"
+- "Qwen/Qwen3-4B-Instruct-2507 at revision cdbee75f17c01a7cc42f958dc650907174af0554"
+writeup: "https://huggingface.co/shreku/policyforge-qwen3-4b-expa-soup-arm-c"
+artifacts:
+- competition/policyforge/docs/writeup/platforms-used.md
 agents:
 - name: Claude Code
   model: Claude Opus / Sonnet
@@ -115,35 +102,19 @@ agents:
 - name: Antigravity
   model: Gemini 4 Neon
 notes: >-
-  Base commit d18283633f241412d888c2d9a3c3858698be38bd is the final Halo 1.3.0 commit on
-  halo/competition prior to the 1.3.1 merge (a04216a6), keeping zero out-of-scope diffs
-  outside competition/. Training runs in public.ecr.aws/whitecircle/halo:blackwell-1.3.0;
-  matched offline vLLM evaluation runs in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0
-  with --no-prefix-caching (enable_prefix_caching=False) and HF_HUB_OFFLINE=1 (and
-  run.command cleanly selects --engine transformers if launched inside a container without
-  vLLM). Honest negatives (sigmoid DPO dev-hard collapse, filtered SFT Screen v2 drop,
-  C1-vs-WC mixed tradeoffs) are reported alongside gains.
+  Base commit d18283633f241412d888c2d9a3c3858698be38bd keeps zero out-of-scope diffs outside
+  competition/. Both the Qwen3-4B Arm C wins (dev +8.71 pp, real_statutes +14.29 pp, Tool-Use-80
+  96.3% / 0.0% FAR) and honest confirmatory regressions (J420 fresh_blind_hard_v4 -5.25/-6.04 pp,
+  PolicyCompiler -12 pp) plus the Qwen3.5-9B V9.4b-COTSAFE causal ablation (+25 GSM8K 110->135
+  vs Base 165) are reported transparently.
 limitations: >-
-  C1 execution verifies agreement on finite sampled witnesses rather than formal program
-  equivalence. B1 balances changed and unchanged pairs and does not estimate real production
-  reopening rates. Fresh dev and dev-hard seeds resample synthetic inputs for one trained
-  checkpoint; fixed suites (screen-v2, real-statutes, B6, Tool-Use-80) run once
-  deterministically per arm. Matched base/tuned vLLM evaluation requires
-  public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 with --no-prefix-caching on one GPU
-  backend.
+  C1 checks finite sampled witnesses. Confirmatory OOD fresh_blind_hard_v4 (-6.04 pp) and
+  PolicyCompiler@2048 (-15.4 pp) regressed vs Base (J420). Zero Firecrawl grounding is claimed
+  for synthetic DATA-V6 rows.
 extra:
   model: "Qwen/Qwen3-4B-Instruct-2507"
   model_revision: "cdbee75f17c01a7cc42f958dc650907174af0554"
   training_image: "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
   trajectories_opt_out: "true"
-  eval_command_transformers_fallback: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf --arm both --suite core --seeds 303 101 202 --engine transformers"
-  blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
-  fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"
-  fresh_blind_v3_suite_seal: "cb5d0b68f22e4769565bf0847fc9f14d0ff64e65c32f13596a6a6fb5511696e9"
-  fresh_blind_v3_receipt: "TODO-FINAL [PENDING_FINAL_LOCK] attach one-shot fresh_blind_v3 paired receipt after prospective lock"
-  stage_training_command: "python competition/policyforge/scripts/submission_eval.py stage-training --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-hf"
-  base_setup_command: "python competition/policyforge/scripts/submission_eval.py bundle --root /tmp/policyforge-ft-hf"
-  fixture_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf --arm both --suite core --seeds 303 101 202 --fixture"
-  data_export: "competition/policyforge/scripts/export_pf_realworld.py"
   release_check: "python competition/policyforge/scripts/check_submission.py"

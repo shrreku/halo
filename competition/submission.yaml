@@ -140,7 +140,8 @@ partner:
   url: "https://huggingface.co/spaces/shreku/policyforge-ft-meta-writeup"
   video: ''
 final_review: true
-trajectories: []
+trajectories:
+- "https://huggingface.co/datasets/shreku/policyforge-agent-trajectories/resolve/main/trajectories.tar.gz"
 builds_on:
 - "White Circle Halo 1.3.0 SMPO trainer and Muse-Glimmer model support (https://github.com/whitecircle/halo)"
 - "meta-models/Muse-Glimmer-30B at revision 1297fd7dfeac4598948a5d15886968435c81c2b7 (https://huggingface.co/meta-models/Muse-Glimmer-30B)"
@@ -179,7 +180,6 @@ extra:
   model_revision: "1297fd7dfeac4598948a5d15886968435c81c2b7"
   training_image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
-  trajectories_opt_out: "true"
   eval_command_hopper_fallback: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-meta --arm both --suite core --seeds 303 101 202 --engine transformers"
   blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
   fresh_blind_v5_suite_seal: "1e8a7c1599313af0e07d055596f28c36fd4b20a94f39876b2abdb8aba9d76531"

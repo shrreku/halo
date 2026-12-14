@@ -74,6 +74,29 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def base_weights_fingerprint(base_path: Path) -> str | None:
+    """Match scripts/eval_fresh_blind.py::_weights_sha256 for --compare-base pairing verification."""
+    if not base_path.is_dir():
+        return None
+    for candidate in ("merge_manifest.json", "model.safetensors.index.json"):
+        fp = base_path / candidate
+        if fp.is_file():
+            return sha256_file(fp)
+    shards = sorted(base_path.glob("*.safetensors"))
+    if len(shards) == 1:
+        return sha256_file(shards[0])
+    if shards:
+        h = hashlib.sha256()
+        for shard in shards:
+            size = shard.stat().st_size
+            with shard.open("rb") as fh:
+                prefix = fh.read(65536)
+            h.update(f"{shard.name}:{size}:".encode("utf-8"))
+            h.update(hashlib.sha256(prefix).digest())
+        return h.hexdigest()
+    return None
+
+
 def fp32_to_bf16_bytes(arr: np.ndarray) -> bytes:
     """Exact IEEE-754 round-to-nearest-even conversion from FP32 ndarray to packed BF16 bytes."""
     f32 = np.ascontiguousarray(arr, dtype=np.float32)
@@ -543,6 +566,7 @@ def export_merged_bf16(
         "base_name": base_path.name,
         "adapter_name": adapter_path.name,
         "base_config_sha256": sha256_file(base_path / "config.json"),
+        "base_weights_sha256": base_weights_fingerprint(base_path),
         "adapter_config_sha256": sha256_file(adapter_path / "adapter_config.json"),
         "adapter_weights_sha256": sha256_file(adapter_path / "adapter_model.safetensors"),
         "lora_r": adapter_cfg.get("r"),

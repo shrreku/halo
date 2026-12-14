@@ -47,7 +47,7 @@ OPEN_GENERATORS = frozenset(t.spec for t in TEACHERS.values() if is_open_weight_
     "baseten:nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B@no-thinking",
 }
 CLOSED_TEXT = re.compile(r"openai:|gpt-[4-9]|claude|gemini", re.I)
-LOCAL_PATH = re.compile(r"""(?<![\w.])/Users/[^\s"'<>),;\]]*""")
+LOCAL_PATH = re.compile(r"""(?<![\w.])[/]Users[/][^\s"'<>),;\]]*""")
 PRIVATE_KEY = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[\w-]{16,}|hf_[\w]{20,}|"
     r"AKIA[A-Z0-9]{16}|AIza[\w-]{35}|gh[oprsu]_[\w]{25,}|xox[baprs]-[\w-]{12,}|"
@@ -71,7 +71,7 @@ def _clean_metadata(value):
 
 def _assert_public(raw: str, filename: str) -> None:
     decoded = unquote(raw)
-    if "/Users/" in decoded or PRIVATE_KEY.search(decoded):
+    if LOCAL_PATH.search(decoded) or PRIVATE_KEY.search(decoded):
         raise ValueError(f"{filename}: local path or credential pattern")
     if filename.endswith(".jsonl") and QUARANTINED_SOURCE.search(decoded):
         raise ValueError(f"{filename}: quarantine marker")

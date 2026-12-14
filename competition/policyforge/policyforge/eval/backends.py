@@ -918,7 +918,7 @@ class VLLMBackend(_LocalChat):
                 options.update(enable_lora=True, max_lora_rank=GPT_OSS_MAX_LORA_RANK)
         if self.ministral_composite and (model / "tokenizer.json").is_file() and _vllm_accepts_kwarg(vllm, "tokenizer_mode"):
             options["tokenizer_mode"] = "hf"
-        if family in ("gemma4", "qwen4_moe") and _vllm_accepts_kwarg(vllm, "language_model_only"):
+        if family in ("gemma4", "qwen4_moe", "ministral3_composite", "qwen3_5") and _vllm_accepts_kwarg(vllm, "language_model_only"):
             options["language_model_only"] = True
         if self.nemotron_h and _vllm_accepts_kwarg(vllm, "mamba_ssm_cache_dtype"):
             options["mamba_ssm_cache_dtype"] = "float32"

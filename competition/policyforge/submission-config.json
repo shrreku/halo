@@ -5,13 +5,13 @@
     "revision": "fb3313d27dd71163eb24636a1845883489b542f2"
   },
   "adapter": {
-    "repo": "shreku/policyforge-ministral-3-8b-h018",
-    "revision": "9db72811805f5d52d037a68852915ca752ddceb1",
+    "repo": "shreku/policyforge-ministral3-8b-h018-clean",
+    "revision": "66602d6d47e1728b7bbad64fcb4b99b30f734fcc",
     "sha256": "ee297f2c7b23532e080717f251bd46fc9e977ff237a6590bebdc88899536cb17"
   },
   "training": {
-    "repo": "shreku/policyforge-h018-control",
-    "revision": "d93d71fb61e548ff7718d96fd4f8d048ea509cc5",
+    "repo": "shreku/policyforge-h018-clean-control",
+    "revision": "35998ba3cda6ad81998ef9d0d4e57b7efba33d30",
     "file": "h018_control.jsonl",
     "sha256": "c1fdd696b4d65d8102a9a34b353f26665cb600d9649bd72e1d945a0d5f389e3e"
   },

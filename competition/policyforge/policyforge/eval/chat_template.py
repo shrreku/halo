@@ -91,10 +91,18 @@ PINNED_DATE = "2026-12-05"
 CLOCK_CALL = 'strftime_now("%Y-%m-%d")'
 # sha256 of recipes/ministral3-chat-template-pinned.jinja; tests check the two agree.
 PINNED_TEMPLATE_SHA256 = "1c48364ea8a88e63ef1646dce9489966bae88cc03f1958212af90c27d225b3bc"
+MINISTRAL14B_PINNED_TEMPLATE_SHA256 = "24f5e328057396ac28c3302fd030ddc830490da7f63573edf6aedb371be62ae6"
 MUSE_GLIMMER_TEMPLATE = "recipes/muse-glimmer-chat-template-pinned.jinja"
 GPT_OSS_TEMPLATE = "recipes/gpt-oss-chat-template-pinned.jinja"
 # sha256 of recipes/gpt-oss-chat-template-pinned.jinja; tests check the two agree.
 GPT_OSS_PINNED_TEMPLATE_SHA256 = "cab74f751780de0e2379bfdd9b1f993cd1d3e24690afcef6ae913d5b75c46dd6"
+GPT_OSS_LOW_PINNED_TEMPLATE_SHA256 = "e1c5c09de0ad606ae1dbb7dd39b8857753d675860cdb1942f88c4dc9848bb91e"
+VERIFIED_PINNED_TEMPLATE_SHA256S = frozenset({
+    PINNED_TEMPLATE_SHA256,
+    MINISTRAL14B_PINNED_TEMPLATE_SHA256,
+    GPT_OSS_PINNED_TEMPLATE_SHA256,
+    GPT_OSS_LOW_PINNED_TEMPLATE_SHA256,
+})
 
 
 @lru_cache(maxsize=1)
@@ -118,11 +126,12 @@ def eval_template(template: str | None) -> str:
     """Return the template eval renders with: the verified pinned template as is, else pin_clock(template)."""
     if not isinstance(template, str) or not template:
         raise ValueError("missing chat template")
-    if hashlib.sha256(template.encode()).hexdigest() in (PINNED_TEMPLATE_SHA256, GPT_OSS_PINNED_TEMPLATE_SHA256):
+    if hashlib.sha256(template.encode()).hexdigest() in VERIFIED_PINNED_TEMPLATE_SHA256S:
         return template
     try:
         return pin_clock(template)
     except ValueError:
         raise ValueError(f"expected exactly one {CLOCK_CALL} call in the chat template, "
                          f"or a verified pinned template (sha256 {PINNED_TEMPLATE_SHA256[:12]} / "
+                         f"{MINISTRAL14B_PINNED_TEMPLATE_SHA256[:12]} / "
                          f"{GPT_OSS_PINNED_TEMPLATE_SHA256[:12]})") from None

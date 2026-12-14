@@ -48,16 +48,8 @@ def _commit() -> str | None:
 
 
 def _vllm_tool_use_params(backend):
-    """Preserve structural tool-call special tokens (Mistral [TOOL_CALLS]/[ARGS], Muse, Harmony) in vLLM."""
+    """Preserve structural tool-call special tokens (Mistral, Muse, Harmony, Gemma4, Qwen, Nemotron, Inkling) in vLLM."""
     params = backend.params
-    needs_special = bool(
-        getattr(backend, "ministral_composite", False)
-        or getattr(backend, "muse_glimmer", False)
-        or getattr(backend, "gpt_oss", False)
-        or getattr(backend, "inkling2_loop", False)
-    )
-    if not needs_special:
-        return params
     if hasattr(backend, "sampling_params"):
         extra = dict(getattr(backend, "_sampling_extra", {}) or {})
         extra["skip_special_tokens"] = False

@@ -5,13 +5,13 @@
     "revision": "5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e"
   },
   "adapter": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public GPT-OSS-20B M1-3 checkpoint Hub repo",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char checkpoint revision",
+    "repo": "shreku/policyforge-gptoss-20b-m1-3-harmony",
+    "revision": "a327ad234e641ea90994f48d6d43e51d2a6ddf5d",
     "sha256": "941169ab26f0300c66e6ab78f27ee2c568c6a2f1a65ec9fb0ee76aa03bc4a916"
   },
   "training": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld M1-3 Variant D Hub dataset ID",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
+    "repo": "shreku/policyforge-gptoss-m1-3-harmony-data",
+    "revision": "a57f251b7dfb332742b5739a21cc48d226406f82",
     "file": "variant_d_harmony_native.jsonl",
     "sha256": "b71ba8e32622044e936c96982fbc7f1e493fb515cd7fcb1b86e4cddb66f8a7af"
   },

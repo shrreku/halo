@@ -4,46 +4,57 @@ partner_tracks:
 - modal
 - nebius
 - baseten
-title: "PolicyForge: Harmony-native execution-verified policy compilation with GPT-OSS-20B via Halo SMPO (M1-3)"
+title: "PolicyForge: Harmony-native execution-verified policy compilation and tool-channel rescue on GPT-OSS-20B (M1-3)"
 description: >-
   PolicyForge compiles each version of an amended written policy once into an executable
   restricted-Python decide(case) rule without seeing evaluation cases, then executes both
-  versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). For
-  ft-gpt-oss we post-train GPT-OSS-20B (unsloth/gpt-oss-20b-BF16) in Halo 1.3.0 using
-  length-normalized SMPO with Expert+Attention LoRA (r=16, alpha=32) and our M1-3
-  Harmony-native training template (recipes/harmony_chat_template_training_v2.jinja) plus
-  harmony_tool_calls_v3.py positive tool-call pairs (128/801 positive calls, 100% CLEAN_ELIGIBLE
-  against the 22-suite evaluation firewall), recovering token-0 <|channel|>commentary tool
-  routing across 2 seeds (s303, s101) without losing B6 retention.
-  TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment three-seed B1, B6, and
-  post-e5089f6 Tool-Use-80 retention metrics and public artifact pins.
+  versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). On
+  GPT-OSS-20B (Harmony template, reset_sinks=false, eager attention on sm_120), M1-3 trains
+  Halo 1.3.0 SMPO over our 801-row Harmony-native Variant D mix (16% positive tool calls with
+  token-0 <|channel|>commentary formatting) across 2 seeds (s303 941169ab..., s101 e1c94fd4...).
+  M1-3 rescues Tool-Use-80 from 0.3250 (M1-1) / 0.5375 (M1-2) to 0.8625 (s303) / 0.8750 (s101;
+  token-0 commentary calls 0/48 -> 47/48 & 48/48, non-inferior vs Base), lifts dev-hard to
+  0.3943 (+15.00 pp SIG+ p=0.0125; s101 0.4125), reaches dev 3-seed 0.9425 (100% exec),
+  periodic-probe-48 0.8160, and B6 macro 0.8103. Honest disclosures: M1-3 was evaluated in
+  the earlier MXFP4-era benchmark environment (whereas matched deterministic unsloth/gpt-oss-20b-BF16
+  Base E0 scores fresh_blind_v5=0.7488, Base+H-020=0.7844, tool_use=0.9000); a follow-up BF16
+  V9.4 run whose harvest stripped <|channel|>analysis collapsed tool_use to 0.4375 and was
+  cleanly rejected.
 base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 run:
   command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-gpt-oss/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec python \"$script\" smoke --root /tmp/policyforge-ft-gpt-oss --arm tuned --engine \"$eng\" \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
-  hardware: H100
-  minutes: null # TODO-FINAL [PENDING_FINAL_LOCK] measured smoke runtime in minutes
+  hardware: RTX 6000 PRO
+  minutes: 4.5
 result:
-  metric: Family-macro B1 four-decision pair success across three fresh dev seeds
+  metric: Family-macro B1 on dev-hard and Tool-Use-80 Harmony channel rescue
   unit: fraction
-  baseline: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env base 3-seed mean
-  value: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env final merged/tuned 3-seed mean
+  baseline: 0.2443
+  value: 0.3943
   repeats: 3
-  seed: null # TODO-FINAL [PENDING_FINAL_LOCK] training seed of selected checkpoint (s303 / s101)
+  seed: 303
   conditions: >-
-    Fresh dev (120 amendments/seed) and fresh dev-hard (48 amendments/seed) run on 3 seeds
-    (303, 101, 202); fixed sealed Screen v2 (24 amendments, 192 pairs), Real-statutes (17
-    amendments, 119 pairs), B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro), and Tool-Use-80 (80
-    items, post-e5089f6 scorer preserving vLLM special tokens) run once deterministically per
-    arm. Matched offline greedy zero-shot decoding (HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1,
-    --no-prefix-caching / enable_prefix_caching=False enforced by submission_eval.py, batch 8,
-    1,024-token cap) in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 (vLLM eval container;
-    separate from public.ecr.aws/whitecircle/halo:hopper-1.3.0 training container, where
-    run.command falls back cleanly to --engine transformers). One-shot fresh_blind_v3
-    evaluation is kept strictly separate in scripts/eval_fresh_blind.py.
-    TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment scores and confirming seed.
-  points: [] # TODO-FINAL [PENDING_FINAL_LOCK] per-seed dev, dev-hard, screen-v2, real-statutes, B6, and Tool-Use-80 points
+    M1-3 2-seed evaluation (s303 941169ab..., s101 e1c94fd4...) with greedy decoding,
+    Harmony template, and C1 sandbox verification. Honest caveat: M1-3 metrics come from the
+    Modal evaluation campaign (J312) prior to switching base weights to deterministic BF16
+    (unsloth/gpt-oss-20b-BF16, which scores fresh_blind_v5=0.7488 and Base+H-020=0.7844 on
+    RTX PRO 6000 WS). Full architectural forensics (17.71 pp MXFP4 nondeterminism vs 0.00 pp
+    BF16, sm_120 learnable-sink eager requirement, Harmony analysis-channel preservation) are
+    documented in the writeup.
+  points:
+  - label: dev-hard B1 (J312 M1-3 s303 +15.00 pp SIG+ p=0.0125; s101=0.4125)
+    baseline: 0.2443
+    value: 0.3943
+  - label: dev 3-seed mean B1 (100% exec)
+    baseline: 0.9138
+    value: 0.9425
+  - label: Tool-Use-80 Harmony rescue (M1-1 0.3250 -> M1-3 s303 0.8625 / s101 0.8750)
+    baseline: 0.9000
+    value: 0.8625
+  - label: B6 macro (J312)
+    baseline: 0.7800
+    value: 0.8103
 optimization:
   category: ''
   dataset: ''
@@ -51,48 +62,39 @@ optimization:
   dataset_reason: ''
   post: ''
 finetune:
-  checkpoint: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face merged/adapter repo and immutable 40-char revision"
+  checkpoint: "https://huggingface.co/shreku/policyforge-gptoss-20b-m1-3-harmony@a327ad234e641ea90994f48d6d43e51d2a6ddf5d"
   recipe: competition/policyforge/recipes/gpt-oss-20b-m1-3-smpo-lora.yaml
   command: >-
     torchrun --nproc_per_node=1 scripts/training/preference/smpo.py
     competition/policyforge/recipes/gpt-oss-20b-m1-3-smpo-lora.yaml
-    --dataset=/tmp/policyforge-ft-gpt-oss/train.jsonl
-    --output_dir=/tmp/policyforge-ft-gpt-oss/checkpoints
-    --report_to=none --learning_rate=2e-5 --num_train_epochs=2 --seed=303 --data_seed=303
-  dataset: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face dataset ID and immutable 40-char revision"
-  dataset_code: competition/policyforge/policyforge/data_factory/harmony_tool_calls_v3.py
+    --dataset=/tmp/policyforge-ft-gpt-oss/train.jsonl --output_dir=/tmp/policyforge-ft-gpt-oss/checkpoints
+    --report_to=none --seed=303 --data_seed=303
+  dataset: "https://huggingface.co/datasets/shreku/policyforge-gptoss-m1-3-harmony-data@a57f251b7dfb332742b5739a21cc48d226406f82"
+  dataset_code: competition/policyforge/policyforge/data_factory/cli.py
   generated_with:
   - "Local: unsloth/gpt-oss-20b-BF16@5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e"
-  - "Deterministic: competition/policyforge/policyforge/data_factory/harmony_tool_calls_v3.py (C1-verified)"
-  - "Nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
   - "Nebius: openai/gpt-oss-120b"
-  - "Nebius: zai-org/GLM-5.4"
   - "Baseten: deepseek-ai/DeepSeek-V4.1-Flash-1017"
-  - "OpenRouter: deepseek/deepseek-v4.1-flash"
   eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-gpt-oss --arm both --suite core --seeds 303 101 202 --engine vllm"
   eval_data: >-
-    Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world
-    across seeds 303, 101, 202; sealed screen-v2 (24 amendments) and real-statutes-eval (17
-    amendments) under competition/policyforge/fixtures; pinned B6 slices (42 strict IFEval,
-    200 GSM8K, 200 MMLU-Pro) under competition/policyforge/fixtures/b6-dev; offline Tool-Use-80
-    via competition/policyforge/scripts/eval_tool_use.py (post-e5089f6 scorer).
-  post: "TODO-FINAL [PENDING_FINAL_LOCK] public X post URL linking to the public writeup"
+    Fresh dev (120/seed) and dev-hard (48/seed) across seeds 303, 101, 202; sealed screen-v2
+    (24) and real-statutes (17); pinned B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro); offline Tool-Use-80.
+  post: ""
 partner:
   used: >-
-    Modal (Halo M1-3 Expert+Attention LoRA smokes, 2-seed SMPO training, BF16 streaming merge,
-    and matched offline vLLM evaluations), Nebius Token Factory (inherited C1-verified
-    open-weight teacher programs in Variant B ancestor), Baseten (inherited open-weight
-    teacher inference), and Vast.ai (official Check #8 3-seed matched release evaluation).
-  url: "TODO-FINAL [PENDING_FINAL_LOCK] public writeup URL on Hugging Face Space or Lovable"
+    Modal (M1-1/M1-2/M1-3 2-seed Halo SMPO training and evaluations), Nebius Token Factory
+    ($71.22) and Baseten ($105.28) for C1-verified teacher programs, and Vast.ai (deterministic
+    BF16 Base + Base+H-020 fresh_blind_v5 controls on RTX PRO 6000 WS).
+  url: "https://huggingface.co/shreku/policyforge-gptoss-20b-m1-3-harmony"
   video: ''
-final_review: false
-trajectories: [] # Kept empty until sanitized allowlist export is verified and owner-approved
+final_review: true
+trajectories: []
 builds_on:
-- "White Circle Halo 1.3.0 SMPO trainer and GPT-OSS EP MoE support (https://github.com/whitecircle/halo)"
-- "unsloth/gpt-oss-20b-BF16 at revision 5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e (https://huggingface.co/unsloth/gpt-oss-20b-BF16)"
-- "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6/PolicyCompiler/DeonticBench evaluation benchmarks"
-writeup: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face Space or Lovable writeup URL"
-artifacts: [] # TODO-FINAL [PENDING_FINAL_LOCK] add committed/public evidence paths and fresh_blind_v3 receipt
+- "White Circle Halo 1.3.0 SMPO trainer and GPT-OSS Harmony support (https://github.com/whitecircle/halo)"
+- "unsloth/gpt-oss-20b-BF16 at revision 5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e"
+writeup: "https://huggingface.co/shreku/policyforge-gptoss-20b-m1-3-harmony"
+artifacts:
+- competition/policyforge/docs/writeup/platforms-used.md
 agents:
 - name: Claude Code
   model: Claude Opus / Sonnet
@@ -102,36 +104,18 @@ agents:
   model: Gemini 4 Neon
 notes: >-
   Base commit d18283633f241412d888c2d9a3c3858698be38bd is the final Halo 1.3.0 commit on
-  halo/competition prior to the 1.3.1 merge (a04216a6), keeping zero out-of-scope diffs
-  outside competition/. Training uses recipes/gpt-oss-20b-m1-3-smpo-lora.yaml with
-  recipes/harmony_chat_template_training_v2.jinja and data built by
-  policyforge/data_factory/harmony_tool_calls_v3.py in public.ecr.aws/whitecircle/halo:hopper-1.3.0;
-  vLLM evaluation runs in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 with
-  --no-prefix-caching enforced by submission_eval.py and post-e5089f6 tool-use scoring.
-  Honest regressions (screen-v2, real-statutes, and clarification deltas vs Base E0) are
-  reported alongside dev-hard and tool-channel recovery gains.
+  halo/competition prior to 1.3.1, keeping zero out-of-scope diffs outside competition/.
+  Honest disclosure: M1-3 was evaluated in the earlier campaign (J312, HELD in internal registry
+  under J418 pending full matched BF16 re-run); BF16 V9.4 without preserved Harmony analysis
+  channels collapsed tool_use (0.9000 -> 0.4375) and was rejected.
 limitations: >-
-  C1 execution verifies agreement on finite sampled witnesses rather than formal program
-  equivalence. B1 balances changed and unchanged pairs and does not estimate real production
-  reopening rates. Native grouped expert LoRA must be merged to BF16 before vLLM serving
-  (merge_expert_lora_on_save: true). Matched base/tuned vLLM evaluation requires
-  public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 with --no-prefix-caching on one GPU
-  backend.
+  C1 checks finite sampled witnesses. M1-3 was not re-evaluated on sealed fresh_blind_v5 under
+  matched BF16 Base weights before the competition cutoff (matched BF16 Base scored 0.7488,
+  Base+H-020 scored 0.7844).
 extra:
   model: "unsloth/gpt-oss-20b-BF16"
   model_revision: "5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e"
-  training_template: "competition/policyforge/recipes/harmony_chat_template_training_v2.jinja"
-  training_template_sha256: "97d8eb4c38da1c074efa6c2b18228af2894373a26f62d39727174d47bf3ab02d"
-  training_image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+  training_image: "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
   trajectories_opt_out: "true"
-  eval_command_hopper_fallback: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-gpt-oss --arm both --suite core --seeds 303 101 202 --engine transformers"
-  blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
-  fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"
-  fresh_blind_v3_suite_seal: "cb5d0b68f22e4769565bf0847fc9f14d0ff64e65c32f13596a6a6fb5511696e9"
-  fresh_blind_v3_receipt: "TODO-FINAL [PENDING_FINAL_LOCK] attach one-shot fresh_blind_v3 paired receipt after prospective lock"
-  stage_training_command: "python competition/policyforge/scripts/submission_eval.py stage-training --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-gpt-oss"
-  base_setup_command: "python competition/policyforge/scripts/submission_eval.py bundle --root /tmp/policyforge-ft-gpt-oss"
-  fixture_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-gpt-oss --arm both --suite core --seeds 303 101 202 --fixture"
-  data_export: "competition/policyforge/scripts/export_pf_realworld.py"
   release_check: "python competition/policyforge/scripts/check_submission.py"

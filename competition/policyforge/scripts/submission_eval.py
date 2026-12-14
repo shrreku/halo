@@ -294,7 +294,10 @@ def bundle_evaluator(config_path, root):
             shutil.copytree(ROOT / directory, staged / directory, ignore=shutil.ignore_patterns("__pycache__"))
         scripts = staged / "scripts"
         scripts.mkdir()
-        for script_name in ("submission_eval.py", "eval_deonticbench.py", "eval_tool_use.py", "eval_fresh_blind.py"):
+        for script_name in (
+            "submission_eval.py", "eval_deonticbench.py", "eval_tool_use.py", "eval_fresh_blind.py",
+            "export_merged_bf16.py", "merge_gptoss_mixed_adapter.py",
+        ):
             src = ROOT / "scripts" / script_name
             if src.is_file():
                 shutil.copyfile(src, scripts / script_name)
@@ -326,12 +329,61 @@ def stage_models(config, root, want_adapter):
         raise ValueError("staged base snapshot is missing its config or safetensor weights")
     if adapter is None:
         return model_path, None
+    if adapter.get("merged_model"):
+        merged_path = snapshot(adapter, (*MODEL_FILES, "merge_manifest.json"))
+        manifest_path = merged_path / "merge_manifest.json"
+        if not manifest_path.is_file() or not any(merged_path.glob("*.safetensors")):
+            raise ValueError("staged merged checkpoint is missing merge_manifest.json or safetensor weights")
+        if digest(manifest_path) != adapter["sha256"]:
+            raise ValueError("staged merged checkpoint manifest checksum mismatch")
+        return model_path, merged_path
     adapter_path = snapshot(adapter, ADAPTER_FILES)
     if not (adapter_path / ADAPTER_FILES[0]).is_file():
         raise ValueError("staged adapter snapshot is missing its config")
     if digest(adapter_path / ADAPTER_FILES[1]) != adapter["sha256"]:
         raise ValueError("staged adapter checksum mismatch")
     return model_path, adapter_path
+
+
+def _resolve_tuned_target(config, root, model, adapter, *, env):
+    """Return (arm_model, arm_adapter) for the tuned arm, supporting standalone merged & auto-merge LoRA."""
+    if adapter is None:
+        return model, None
+    adapter_dir = Path(adapter)
+    if (adapter_dir / "merge_manifest.json").is_file() and not (adapter_dir / ADAPTER_FILES[0]).is_file():
+        return adapter_dir, None
+    if config.get("merge_mode") == "export_merged_bf16":
+        merged_dir = root / "merged_bf16"
+        manifest_path = merged_dir / "merge_manifest.json"
+        adapter_sha = digest(adapter_dir / ADAPTER_FILES[1]) if (adapter_dir / ADAPTER_FILES[1]).is_file() else None
+        reuse = False
+        if manifest_path.is_file() and adapter_sha:
+            try:
+                existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+                reuse = (
+                    existing.get("adapter_weights_sha256") == adapter_sha
+                    and (existing.get("verification") or {}).get("passed") is True
+                )
+            except (OSError, json.JSONDecodeError):
+                reuse = False
+        if not reuse:
+            if merged_dir.exists():
+                shutil.rmtree(merged_dir)
+            subprocess.run(
+                [
+                    sys.executable, str(ROOT / "scripts/export_merged_bf16.py"),
+                    "--base", str(model),
+                    "--adapter", str(adapter_dir),
+                    "--out", str(merged_dir),
+                    "--keep-base-tokenizer",
+                ],
+                cwd=ROOT,
+                check=True,
+                env=env,
+                timeout=1800,
+            )
+        return merged_dir, None
+    return model, adapter
 
 
 def stage_training(config, root):
@@ -1135,10 +1187,14 @@ def evaluate(
     run_tool_use = not smoke and (suite == "tool-use" or (suite in ("core", "all") and not skip_tool_use))
     for arm in arms:
         arm_output = output / arm
-        arm_adapter = adapter if arm == "tuned" else None
+        if arm == "tuned" and not fixture and not merged_model:
+            arm_model, arm_adapter = _resolve_tuned_target(config, root, model, adapter, env=env)
+        else:
+            arm_model = model
+            arm_adapter = adapter if arm == "tuned" else None
         plan = eval_plan(
             config,
-            model=model,
+            model=arm_model,
             adapter=arm_adapter,
             output=arm_output,
             assets=assets,
@@ -1153,9 +1209,9 @@ def evaluate(
             batch_size=batch_size,
             prompt_mode=prompt_mode,
         )
-        extras = {"model": str(model)}
+        extras = {"model": str(arm_model)}
         arm_options = dict(
-            model=model, adapter=arm_adapter, arm_output=arm_output, engine=engine,
+            model=arm_model, adapter=arm_adapter, arm_output=arm_output, engine=engine,
             max_new_tokens=max_new_tokens, batch_size=batch_size,
         )
         deonticbench_options = dict(seed=active_seeds[0], snapshot=deonticbench_snapshot)

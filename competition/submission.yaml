@@ -77,14 +77,14 @@ optimization:
   dataset_reason: ''
   post: ''
 finetune:
-  checkpoint: "TODO-FINAL publish selected Ministral-3-8B H-018 s303 adapter (sha256 ee297f2c...) on Hugging Face with immutable 40-char revision"
+  checkpoint: "https://huggingface.co/shreku/policyforge-ministral-3-8b-h018@9db72811805f5d52d037a68852915ca752ddceb1"
   recipe: competition/policyforge/recipes/ministral3-8b-h018-control-s303.yaml
   command: >-
     torchrun --nproc_per_node=1 scripts/training/preference/smpo.py
     competition/policyforge/recipes/ministral3-8b-h018-control-s303.yaml
     --dataset=/tmp/policyforge-ft-mistral/train.jsonl --output_dir=/tmp/policyforge-ft-mistral/checkpoints
     --report_to=none --learning_rate=1e-5 --num_train_epochs=2 --seed=303 --data_seed=303
-  dataset: "TODO-FINAL publish h018_control.jsonl (sha256 c1fdd696...) on Hugging Face with immutable 40-char revision"
+  dataset: "https://huggingface.co/datasets/shreku/policyforge-h018-control@d93d71fb61e548ff7718d96fd4f8d048ea509cc5"
   dataset_code: competition/policyforge/policyforge/data_factory/cli.py
   generated_with:
   - "Local: mistralai/Ministral-3-8B-Instruct-2512-BF16@fb3313d27dd71163eb24636a1845883489b542f2"
@@ -105,16 +105,16 @@ partner:
     Nebius Token Factory ($71.22) and Baseten ($105.28) for C1-verified open-weight teacher
     programs and surgical repair synthesis, Google Colab (2-seed H-018 SMPO replication),
     and Vast.ai (official Check #8 3-seed matched release evaluation + fresh_blind_v5 + Base+H-020).
-  url: "TODO-FINAL public writeup URL on Hugging Face Model Card / Space or Lovable"
+  url: "https://huggingface.co/shreku/policyforge-ministral-3-8b-h018"
   video: ''
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
 - "White Circle Halo 1.3.0 SMPO trainer and Ministral-3 model support (https://github.com/whitecircle/halo)"
 - "mistralai/Ministral-3-8B-Instruct-2512-BF16 at revision fb3313d27dd71163eb24636a1845883489b542f2"
 - "eCFR (US-PD), Federal Register (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0)"
 - "MIT PolicyCompiler (MIT License), DeonticBench (CC BY 4.0), google/IFEval, openai/gsm8k, TIGER-Lab/MMLU-Pro (evaluation and overlap firewall only)"
-writeup: "TODO-FINAL public Hugging Face Model Card / Space or Lovable writeup URL"
+writeup: "https://huggingface.co/shreku/policyforge-ministral-3-8b-h018"
 artifacts:
 - competition/policyforge/evidence/ft-mistral-wave-b-receipt.json
 - competition/policyforge/docs/writeup/ft-mistral.md

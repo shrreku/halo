@@ -275,7 +275,7 @@ def paired_noninferiority_verdict(
         elif tango_one_sided_p < alpha:
             status = "NON_INFERIOR"
             verdict_basis = "tango_score"
-        elif losses == 0 and delta >= 0.0 and delta > margin:
+        elif losses == 0 and delta >= 0.0 and delta > margin and ci["both_pass"] > 0:
             status = "NON_INFERIOR"
             verdict_basis = "zero_adverse_flips"
         else:
@@ -293,7 +293,7 @@ def paired_noninferiority_verdict(
         elif tango_one_sided_p < alpha:
             status = "NON_INFERIOR"
             verdict_basis = "tango_score"
-        elif gains == 0 and delta <= 0.0 and delta < margin:
+        elif gains == 0 and delta <= 0.0 and delta < margin and ci["both_fail"] > 0:
             status = "NON_INFERIOR"
             verdict_basis = "zero_adverse_flips"
         else:

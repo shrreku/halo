@@ -12,7 +12,7 @@ force_chat_template: true
 use_peft: true
 lora_r: 32
 lora_alpha: 64
-lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|linear_attn\.(in_proj_qkv|in_proj_z|in_proj_a|in_proj_b|out_proj)|mlp\.(gate_proj|up_proj|down_proj))'
 lora_dropout: 0.0
 
 dataset: data/data_v8_clean_qwen35_xml.jsonl

@@ -22,8 +22,8 @@ use_margin_schedule: true
 loss_type: smooth_lower_bound
 chosen_sft_ratio: 1.0
 
-max_length: 3072
-max_prompt_length: 1536
+max_length: 3328
+max_prompt_length: 1792
 max_completion_length: 1536
 padding_free: false
 remove_unused_columns: false

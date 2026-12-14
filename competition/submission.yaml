@@ -79,13 +79,13 @@ finetune:
   eval_data: >-
     Fresh dev (120/seed) and dev-hard (48/seed) across seeds 303, 101, 202; sealed screen-v2
     (24) and real-statutes (17); pinned B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro); offline Tool-Use-80.
-  post: ""
+  post: "https://x.com/shreyashh_s/status/2132383173707489483"
 partner:
   used: >-
     Modal (M1-1/M1-2/M1-3 2-seed Halo SMPO training and evaluations), Nebius Token Factory
     ($71.22) and Baseten ($105.28) for C1-verified teacher programs, and Vast.ai (deterministic
     BF16 Base + Base+H-020 fresh_blind_v5 controls on RTX PRO 6000 WS).
-  url: "https://huggingface.co/shreku/policyforge-gptoss-20b-m1-3-harmony"
+  url: "https://policyforges.lovable.app"
   video: ''
 final_review: true
 trajectories:
@@ -93,7 +93,7 @@ trajectories:
 builds_on:
 - "White Circle Halo 1.3.0 SMPO trainer and GPT-OSS Harmony support (https://github.com/whitecircle/halo)"
 - "unsloth/gpt-oss-20b-BF16 at revision 5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e"
-writeup: "https://huggingface.co/shreku/policyforge-gptoss-20b-m1-3-harmony"
+writeup: "https://policyforges.lovable.app"
 artifacts:
 - competition/policyforge/docs/writeup/platforms-used.md
 agents:

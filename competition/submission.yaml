@@ -16,7 +16,7 @@ description: >-
   Tool-Use-80 retention metrics.
 base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 run:
-  command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-mistral/evaluator/scripts/submission_eval.py; fi; exec env HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python \"$script\" smoke --root /tmp/policyforge-ft-mistral --arm tuned --engine transformers \"$@\"' policyforge"
+  command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-mistral/evaluator/scripts/submission_eval.py; fi; exec python \"$script\" smoke --root /tmp/policyforge-ft-mistral --arm tuned --engine transformers \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
   hardware: RTX 6000 PRO
@@ -55,7 +55,7 @@ finetune:
   command: >-
     torchrun --nproc_per_node=1 scripts/training/preference/smpo.py
     competition/policyforge/recipes/ministral3-8b-h018-control-s303.yaml
-    --dataset=/tmp/policyforge-ft-mistral/h018_control.jsonl --output_dir=/tmp/policyforge-ft-mistral/checkpoints
+    --dataset=/tmp/policyforge-ft-mistral/train.jsonl --output_dir=/tmp/policyforge-ft-mistral/checkpoints
     --report_to=none --learning_rate=1e-5 --num_train_epochs=2 --seed=303 --data_seed=303
   dataset: "TODO-FINAL public Hugging Face dataset ID and immutable revision for PF-RealWorld (NYPL-free)"
   dataset_code: competition/policyforge/policyforge/data_factory/cli.py
@@ -65,7 +65,7 @@ finetune:
   - "Baseten: deepseek-ai/DeepSeek-V4.1-Flash-1017"
   - "Baseten: moonshotai/Kimi-K3.1-Pro@no-thinking"
   - "Baseten: zai-org/GLM-5.4"
-  eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-mistral --arm both --suite core --seeds 303 101 202 --engine transformers"
+  eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-mistral --arm both --suite core --seeds 303 101 202 --engine transformers"
   eval_data: >-
     Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world
     across seeds 303, 101, 202; sealed screen-v2 (24 amendments) and real-statutes-eval (17

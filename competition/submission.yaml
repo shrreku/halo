@@ -105,7 +105,7 @@ partner:
     Nebius Token Factory ($71.22) and Baseten ($105.28) for C1-verified open-weight teacher
     programs and surgical repair synthesis, Google Colab (2-seed H-018 SMPO replication),
     and Vast.ai (official Check #8 3-seed matched release evaluation + fresh_blind_v5 + Base+H-020).
-  url: "https://huggingface.co/shreku/policyforge-ministral-3-8b-h018"
+  url: "https://huggingface.co/spaces/shreku/policyforge-ft-mistral-writeup"
   video: ''
 final_review: true
 trajectories: []
@@ -114,7 +114,7 @@ builds_on:
 - "mistralai/Ministral-3-8B-Instruct-2512-BF16 at revision fb3313d27dd71163eb24636a1845883489b542f2"
 - "eCFR (US-PD), Federal Register (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0)"
 - "MIT PolicyCompiler (MIT License), DeonticBench (CC BY 4.0), google/IFEval, openai/gsm8k, TIGER-Lab/MMLU-Pro (evaluation and overlap firewall only)"
-writeup: "https://huggingface.co/shreku/policyforge-ministral-3-8b-h018"
+writeup: "https://huggingface.co/spaces/shreku/policyforge-ft-mistral-writeup"
 artifacts:
 - competition/policyforge/evidence/ft-mistral-wave-b-receipt.json
 - competition/policyforge/docs/writeup/ft-mistral.md

@@ -275,7 +275,7 @@ def is_allowed_open_weight_generator(spec: str) -> bool:
 
 
 def _portable_path(path: Path, base_dir: Path) -> str:
-    """Render a path cleanly without leaking machine-specific /Users/ or /home/ prefixes into manifests."""
+    """Render a path cleanly without leaking machine-specific user-home prefixes into manifests."""
     try:
         return path.resolve().relative_to(base_dir.resolve()).as_posix()
     except ValueError:

@@ -98,13 +98,13 @@ finetune:
     amendments) under competition/policyforge/fixtures; pinned B6 slices (42 strict IFEval,
     200 GSM8K, 200 MMLU-Pro) under competition/policyforge/fixtures/b6-dev; offline Tool-Use-80
     via competition/policyforge/scripts/eval_tool_use.py.
-  post: ""
+  post: "https://x.com/shreyashh_s/status/2132383173707489483"
 partner:
   used: >-
     Nebius Token Factory ($71.22) and Baseten ($105.28) for C1-verified open-weight teacher
     programs, and Vast.ai (on-policy K=8 harvest, Dense Attn+MLP Halo SMPO training, and
     matched RTX PRO 6000 WS vLLM-0.32.0 Check #8 evaluation).
-  url: "https://huggingface.co/shreku/policyforge-gemma4-31b-v94-r32"
+  url: "https://policyforges.lovable.app"
   video: ''
 final_review: true
 trajectories:
@@ -113,7 +113,7 @@ builds_on:
 - "White Circle Halo 1.3.0 SMPO trainer and Gemma-4 support (https://github.com/whitecircle/halo)"
 - "google/gemma-4-31B-it at revision 842da3794eaa0b77d5f08bae87a17459d91ff475 (https://huggingface.co/google/gemma-4-31B-it)"
 - "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6 evaluation benchmarks"
-writeup: "https://huggingface.co/shreku/policyforge-gemma4-31b-v94-r32"
+writeup: "https://policyforges.lovable.app"
 artifacts:
 - competition/policyforge/docs/writeup/ft-gemma.md
 - competition/policyforge/docs/writeup/platforms-used.md

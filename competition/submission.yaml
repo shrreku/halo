@@ -18,7 +18,7 @@ description: >-
   Tool-Use-80 retention metrics.
 base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 run:
-  command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-hf/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec env HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python \"$script\" smoke --root /tmp/policyforge-ft-hf --arm tuned --engine \"$eng\" \"$@\"' policyforge"
+  command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-hf/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec python \"$script\" smoke --root /tmp/policyforge-ft-hf --arm tuned --engine \"$eng\" \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
   hardware: RTX 6000 PRO
@@ -81,7 +81,7 @@ finetune:
   - "OpenRouter: deepseek/deepseek-v4.1-flash"
   - "OpenRouter: qwen/qwen4-35b-a3b"
   - "OpenRouter: xiaomi/mimo-v2.6-flash"
-  eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf --arm both --suite core --seeds 303 101 202 --engine vllm"
+  eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-hf --arm both --suite core --seeds 303 101 202 --engine vllm"
   eval_data: >-
     Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world
     across seeds 303, 101, 202; sealed screen-v2 (24 amendments) and real-statutes-eval (17

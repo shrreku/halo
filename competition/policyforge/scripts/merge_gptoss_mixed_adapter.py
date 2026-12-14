@@ -27,9 +27,9 @@ from safetensors import safe_open
 from safetensors.torch import load_file, save_file
 
 if __package__:
-    from .export_merged_bf16 import MERGE_MANIFEST_SCHEMA_VERSION, sha256_file, _copy_sidecars
+    from .export_merged_bf16 import MERGE_MANIFEST_SCHEMA_VERSION, base_weights_fingerprint, sha256_file, _copy_sidecars
 else:
-    from export_merged_bf16 import MERGE_MANIFEST_SCHEMA_VERSION, sha256_file, _copy_sidecars
+    from export_merged_bf16 import MERGE_MANIFEST_SCHEMA_VERSION, base_weights_fingerprint, sha256_file, _copy_sidecars
 
 _PEFT_PREFIX = "base_model.model."
 _LORA_WEIGHT_RE = re.compile(r"^(?P<module>.+)\.lora_(?P<half>[AB])\.weight$")
@@ -232,6 +232,7 @@ def _merge(base_dir: Path, adapter_dir: Path, out_dir: Path) -> dict:
         "base_name": base_dir.name,
         "adapter_name": adapter_dir.name,
         "base_config_sha256": sha256_file(base_dir / "config.json"),
+        "base_weights_sha256": base_weights_fingerprint(base_dir),
         "adapter_config_sha256": sha256_file(cfg_path),
         "adapter_weights_sha256": sha256_file(weights_path),
         "lora_r": r,

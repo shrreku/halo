@@ -137,7 +137,7 @@ partner:
     Baseten (open-weight DeepSeek/Kimi/Beam teacher inference: 4,193 verified, $105.28), and
     Vast.ai (official Check #8 3-seed matched release evaluation + prospective sealed 24-AST
     fresh_blind_v5 + Base+H-020 control).
-  url: "https://huggingface.co/shreku/policyforge-muse-glimmer-30b-n3-clean"
+  url: "https://huggingface.co/spaces/shreku/policyforge-ft-meta-writeup"
   video: ''
 final_review: true
 trajectories: []
@@ -145,7 +145,7 @@ builds_on:
 - "White Circle Halo 1.3.0 SMPO trainer and Muse-Glimmer model support (https://github.com/whitecircle/halo)"
 - "meta-models/Muse-Glimmer-30B at revision 1297fd7dfeac4598948a5d15886968435c81c2b7 (https://huggingface.co/meta-models/Muse-Glimmer-30B)"
 - "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6/DeonticBench/PolicyCompiler evaluation benchmarks credited in the dataset card"
-writeup: "https://huggingface.co/shreku/policyforge-muse-glimmer-30b-n3-clean"
+writeup: "https://huggingface.co/spaces/shreku/policyforge-ft-meta-writeup"
 artifacts:
 - competition/policyforge/evidence/ft-meta-wave-a-receipt.json
 - competition/policyforge/docs/writeup/ft-meta.md

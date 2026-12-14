@@ -5,13 +5,13 @@
     "revision": "a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
   },
   "adapter": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public Nemotron-3.5-Lightning clean adapter Hub repo",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char adapter revision",
-    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] adapter_model.safetensors SHA-256"
+    "repo": "shreku/policyforge-nemotron-35-lightning-e1-sft",
+    "revision": "c0727af65f8d19d55d6403daa04294561df99807",
+    "sha256": "2058b1e7a3b27b54fffb868e6f6fa26cbb99adcadeb5f9e461ad2fbf111dfa09"
   },
   "training": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld Nemotron-E1 clean Hub dataset ID",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
+    "repo": "shreku/policyforge-nemotron-e1-sft-clean",
+    "revision": "11997739bd7847c80a42e3d6dff4fb5817d13de3",
     "file": "nemotron_e1_sft_clean.jsonl",
     "sha256": "3ef4ee09645c0da558bb016f641aee645902caf77719445387f5aba5742bddab"
   },

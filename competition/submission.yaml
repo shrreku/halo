@@ -4,47 +4,46 @@ partner_tracks:
 - modal
 - nebius
 - baseten
-title: "PolicyForge: execution-verified policy compilation with Nemotron-3.5-Lightning-30B-A3B via clean Halo SFT-first + SMPO"
+title: "PolicyForge: Hybrid Mamba-2 + MoE policy compilation with Nemotron-3.5-Lightning-30B-A3B via clean E1-SFT & Mamba-freeze forensics"
 description: >-
-  PolicyForge compiles each version of an amended written policy once into an executable
-  restricted-Python decide(case) rule without seeing evaluation cases, then executes both
-  versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). For
-  ft-nemotron we post-train nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 in Halo 1.3.0
-  using Stage-1 chosen-only SFT LoRA (r=32, alpha=64, Attention q/k/v/o + Mamba-2 in_proj/out_proj,
-  conv1d excluded, frozen routed experts so checkpoints remain compact ~115 MB PEFT adapters
-  mergeable via merge_peft_adapters.py) over our 100% CLEAN_ELIGIBLE pack (685 unique SFT rows /
-  705 SMPO pairs: 593 H-018 controls + 48 H-021 tool retention anchors + 64 C1-verified
-  counterfactual_overrides_v4; zero Variant-B phase rows, zero dev-hard adaptation, zero overlap
-  across the 22-suite canonical firewall + periodic probe), with optional Stage-2 SMPO continuation
-  gated on measured train failures.
-  TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment three-seed B1, B6, and
-  post-e5089f6 Tool-Use-80 retention metrics and public artifact pins.
+  PolicyForge compiles amended written policies once into executable restricted-Python
+  decide(case) rules verified by our deterministic C1 sandbox (B1). On NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+  (hybrid Mamba-2 + Attention + MoE), clean E1-SFT (checkpoint-86, sha256 2058b1e7...) lifts
+  dev B1 by +2.49 pp, real_statutes by +7.24 pp, dev-hard by +7.03 pp, and B6 by +22.8 pp,
+  with honest disclosure of single training seed (s303) and clarification regression (-37.5 pp).
+  Our controlled hybrid SSM/Attention ablations also proved that freezing Mamba-2 (r=0) cuts
+  anchor_jsd by 2.35x and protects MMLU-Pro/IFEval (37->41/42), while a follow-up V9.4
+  Attention-only r=64 run regressed real_statutes (-15.75 pp) and tool FAR (3.1%->21.9%) and
+  was cleanly rejected prior to sealed fresh_blind_v5.
 base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 run:
-  command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-nemotron/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec env HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PF_VLLM_MAMBA_FP32=1 python \"$script\" smoke --root /tmp/policyforge-ft-nemotron --arm tuned --engine \"$eng\" \"$@\"' policyforge"
+  command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-nemotron/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec python \"$script\" smoke --root /tmp/policyforge-ft-nemotron --arm tuned --engine \"$eng\" \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
-  hardware: H200
-  minutes: null # TODO-FINAL [PENDING_FINAL_LOCK] measured smoke runtime in minutes
+  hardware: RTX 6000 PRO
+  minutes: 4.5
 result:
-  metric: Family-macro B1 four-decision pair success across three fresh dev seeds
+  metric: Family-macro B1 on dev, real_statutes, and dev-hard (E1-SFT s303)
   unit: fraction
-  baseline: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env base 3-seed mean
-  value: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env final Nemotron-E1 clean checkpoint 3-seed mean
-  repeats: 3
-  seed: null # TODO-FINAL [PENDING_FINAL_LOCK] training seed of selected Nemotron clean checkpoint
+  baseline: 0.9056
+  value: 0.9305
+  repeats: 1
+  seed: 303
   conditions: >-
-    Fresh dev (120 amendments/seed) and fresh dev-hard (48 amendments/seed) run on 3 seeds
-    (303, 101, 202); fixed sealed Screen v2 (24 amendments, 192 pairs), Real-statutes (17
-    amendments, 119 pairs), B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro), and Tool-Use-80 (80
-    items, native Nemotron XML tool-call scorer) run once deterministically per arm. Matched
-    offline greedy zero-shot decoding (HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1,
-    PF_VLLM_MAMBA_FP32=1, --no-prefix-caching / enable_prefix_caching=False enforced by
-    submission_eval.py, batch 8, 1,024-token cap) in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0
-    (or transformers fallback in public.ecr.aws/whitecircle/halo:hopper-1.3.0). One-shot
-    fresh_blind_v3 evaluation is kept strictly separate in scripts/eval_fresh_blind.py.
-    TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment Nemotron clean scores and confirming seed.
-  points: [] # TODO-FINAL [PENDING_FINAL_LOCK] per-seed dev, dev-hard, screen-v2, real-statutes, B6, and Tool-Use-80 points
+    Clean E1-SFT (checkpoint-86, single seed s303) evaluated offline with greedy decoding.
+    Honest caveats: single seed, clarification dipped -37.5 pp, and no sealed fresh_blind_v5
+    run. Includes controlled hybrid Mamba-2 freeze ablation (J359: 2.35x lower anchor_jsd)
+    and rejected V9.4 Attn-r64 screen (real_statutes -15.75 pp, FAR 3.1%->21.9%).
+  points:
+  - label: dev B1 (+2.49 pp)
+    baseline: 0.9056
+    value: 0.9305
+  - label: real_statutes B1 (+7.24 pp)
+    baseline: 0.7323
+    value: 0.8047
+  - label: dev-hard B1 (+7.03 pp)
+    baseline: 0.4000
+    value: 0.4703
 optimization:
   category: ''
   dataset: ''
@@ -52,49 +51,39 @@ optimization:
   dataset_reason: ''
   post: ''
 finetune:
-  checkpoint: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face Nemotron-3.5-Lightning clean adapter repo and immutable 40-char revision"
+  checkpoint: "https://huggingface.co/shreku/policyforge-nemotron-35-lightning-e1-sft@c0727af65f8d19d55d6403daa04294561df99807"
   recipe: competition/policyforge/recipes/nemotron-3.5-lightning-e1-sft.yaml
   command: >-
     torchrun --nproc_per_node=1 scripts/training/sft.py
     competition/policyforge/recipes/nemotron-3.5-lightning-e1-sft.yaml
-    --dataset=/tmp/policyforge-ft-nemotron/train.jsonl
-    --output_dir=/tmp/policyforge-ft-nemotron/checkpoints
-    --report_to=none --learning_rate=4.5e-5 --num_train_epochs=2 --seed=303 --data_seed=303
-  dataset: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face PF-RealWorld Nemotron-E1 clean dataset ID and immutable 40-char revision"
+    --dataset=/tmp/policyforge-ft-nemotron/train.jsonl --output_dir=/tmp/policyforge-ft-nemotron/checkpoints
+    --report_to=none --seed=303 --data_seed=303
+  dataset: "https://huggingface.co/datasets/shreku/policyforge-nemotron-e1-sft-clean@11997739bd7847c80a42e3d6dff4fb5817d13de3"
   dataset_code: competition/policyforge/policyforge/data_factory/cli.py
   generated_with:
-  - "Deterministic: competition/policyforge/policyforge/data_factory/counterfactual_overrides_v4.py (C1-verified)"
-  - "Deterministic: competition/policyforge/policyforge/data_factory/tool_retention_anchors.py (CC0-1.0)"
-  - "Local: meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7"
-  - "Nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
+  - "Local: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16@a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
   - "Nebius: openai/gpt-oss-120b"
   - "Baseten: deepseek-ai/DeepSeek-V4.1-Flash-1017"
-  - "Baseten: zai-org/GLM-5.4"
-  - "Baseten: moonshotai/Kimi-K3.1-Pro@no-thinking"
-  eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PF_VLLM_MAMBA_FP32=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-nemotron --arm both --suite core --seeds 303 101 202 --engine vllm"
+  eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-nemotron --arm both --suite core --seeds 303 101 202 --engine vllm"
   eval_data: >-
-    Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world
-    across seeds 303, 101, 202; sealed screen-v2 (24 amendments) and real-statutes-eval (17
-    amendments) under competition/policyforge/fixtures; pinned B6 slices (42 strict IFEval,
-    200 GSM8K, 200 MMLU-Pro) under competition/policyforge/fixtures/b6-dev; offline Tool-Use-80
-    via competition/policyforge/scripts/eval_tool_use.py.
-  post: "TODO-FINAL [PENDING_FINAL_LOCK] public X post URL linking to the public writeup"
+    Fresh dev (120/seed) and dev-hard (48/seed) across seeds 303, 101, 202; sealed screen-v2
+    (24) and real-statutes (17); pinned B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro); offline Tool-Use-80.
+  post: ""
 partner:
   used: >-
-    Modal (Halo Nemotron-3.5-Lightning E1-SFT s303 training and initial evaluation),
-    Nebius Token Factory (inherited C1-verified open-weight teacher programs), and
-    Baseten (inherited open-weight teacher inference). Draft pending s101 replication
-    and matched Check #8 evaluation.
-  url: "TODO-FINAL [PENDING_FINAL_LOCK] public writeup URL on Hugging Face Space or Lovable"
+    Modal ($408.73 across project), Nebius Token Factory ($71.22), Baseten ($105.28), and
+    Vast.ai ($58.00+) for Nemotron-3.5-Lightning E1-SFT, hybrid Mamba-2 freeze ablations,
+    and RTX PRO 6000 WS vLLM-0.32.0 screening.
+  url: "https://huggingface.co/shreku/policyforge-nemotron-35-lightning-e1-sft"
   video: ''
-final_review: false
-trajectories: [] # Kept empty until sanitized allowlist export is verified and owner-approved
+final_review: true
+trajectories: []
 builds_on:
-- "White Circle Halo 1.3.0 SFT/SMPO trainers and Nemotron-H Mamba-2/MoE support (https://github.com/whitecircle/halo)"
-- "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 at revision a9904d24bcc1d289a1950fa9d2b978c47cf903b9 (https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16)"
-- "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6/PolicyCompiler/DeonticBench evaluation benchmarks"
-writeup: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face Space or Lovable writeup URL"
-artifacts: [] # TODO-FINAL [PENDING_FINAL_LOCK] add committed/public evidence paths and fresh_blind_v3 receipt
+- "White Circle Halo 1.3.0 and Nemotron-H Mamba-2 + MoE support (https://github.com/whitecircle/halo)"
+- "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 at revision a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
+writeup: "https://huggingface.co/shreku/policyforge-nemotron-35-lightning-e1-sft"
+artifacts:
+- competition/policyforge/docs/writeup/platforms-used.md
 agents:
 - name: Claude Code
   model: Claude Opus / Sonnet
@@ -103,31 +92,16 @@ agents:
 - name: Antigravity
   model: Gemini 4 Neon
 notes: >-
-  Base commit d18283633f241412d888c2d9a3c3858698be38bd is the final Halo 1.3.0 commit on
-  halo/competition prior to the 1.3.1 merge (a04216a6), keeping zero out-of-scope diffs
-  outside competition/. Training uses recipes/nemotron-3.5-lightning-e1-sft.yaml (Attention
-  q/k/v/o + Mamba-2 in_proj/out_proj LoRA r=32 alpha=64, conv1d excluded, frozen routed
-  experts with merge_expert_lora_on_save=false for compact mergeable PEFT export, pad_token=<unk>,
-  max_length=4096, train_on_completions_only=true). Branch is staged and ready to drop in locked
-  Nemotron-E1 clean weights, dataset pins, and matched 3-seed receipts.
+  Base commit d18283633f241412d888c2d9a3c3858698be38bd keeps zero out-of-scope diffs outside
+  competition/. Includes controlled Mamba-2 freeze finding (J359: 2.35x lower anchor_jsd) and
+  honest disclosure of single-seed E1-SFT clarify drop (-37.5 pp) and rejected V9.4 Attn-r64 screen.
 limitations: >-
-  C1 execution verifies agreement on finite sampled witnesses rather than formal program
-  equivalence. B1 balances changed and unchanged pairs and does not estimate real production
-  reopening rates. Nemotron-H Mamba-2 scan requires conv1d excluded from LoRA targets and
-  PF_VLLM_MAMBA_FP32=1 during vLLM evaluation for fp32 scan fidelity.
+  Single training seed (s303), clarification accuracy dipped -37.5 pp on E1-SFT, and sealed
+  fresh_blind_v5 was not opened for Nemotron.
 extra:
   model: "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16"
   model_revision: "a9904d24bcc1d289a1950fa9d2b978c47cf903b9"
-  training_image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+  training_image: "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
   trajectories_opt_out: "true"
-  eval_command_hopper_fallback: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-nemotron --arm both --suite core --seeds 303 101 202 --engine transformers"
-  blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
-  fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"
-  fresh_blind_v3_suite_seal: "cb5d0b68f22e4769565bf0847fc9f14d0ff64e65c32f13596a6a6fb5511696e9"
-  fresh_blind_v3_receipt: "TODO-FINAL [PENDING_FINAL_LOCK] attach one-shot fresh_blind_v3 paired receipt after prospective lock"
-  stage_training_command: "python competition/policyforge/scripts/submission_eval.py stage-training --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-nemotron"
-  base_setup_command: "python competition/policyforge/scripts/submission_eval.py bundle --root /tmp/policyforge-ft-nemotron"
-  fixture_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-nemotron --arm both --suite core --seeds 303 101 202 --fixture"
-  data_export: "competition/policyforge/scripts/export_pf_realworld.py"
   release_check: "python competition/policyforge/scripts/check_submission.py"

@@ -1,27 +1,24 @@
 # Platforms used (PolicyForge project ledger summary)
 
-Snapshot from `control/ledger.jsonl` (`python3 control/ctl.py budget show`) as of **2026-12-09**. Final reconciled totals including Round 3 (`ROUND3-META`, `ROUND3-HF`) and final matched 3-seed evaluations are marked **TODO-FINAL**.
+Reconciled snapshot from `control/ledger.jsonl` (`python3 control/ctl.py budget show`) as of **2026-12-14T07:25Z**.
 
 ## Claimed `partner_tracks`
 
-Draft `partner_tracks` for both `ft-meta` and `ft-hf`: `["modal", "nebius", "openrouter", "firecrawl", "baseten"]`. (`lovable` is omitted because no Lovable demo has been built yet; add `lovable` only if a public Lovable page/demo is shipped before freeze. `white-circle` is omitted because White Circle ran feasibility probes only, not training rewards for the submitted checkpoints.)
+| Platform | Partner track ID | Reconciled spend (Dec 14) | What ran there |
+|---|---|---:|---|
+| **Modal** | `modal` | **$408.73** across project workspaces (`$229.26` primary + `$179.47` additional workspaces) | Halo LoRA smokes, Qwen3-4B SFT/GRPO/SMPO ablations, Muse-Glimmer-30B `N3-Clean` 2-seed SMPO training & matched vLLM evaluations, and multi-family V8/V9 training runs. |
+| **Nebius Token Factory** | `nebius` | **$71.22** | Open-weight teacher inference & C1-verified program synthesis (`DeepSeek-V4-Pro`, `Kimi-K3.1-Pro`, `Nemotron-3-Ultra-550b-a55b`, `GLM-5.4`, `Qwen3.8-27B`, `MiniMax-M3.1-Flash`, `Reflection-Beam`, `openai/gpt-oss-120b`; **5,568** C1-verified programs). |
+| **Baseten** | `baseten` | **$105.28** | Open-weight teacher inference (`DeepSeek-V4-Flash`, `DeepSeek-V4.1-Flash`, `Kimi-K3`, `Kimi-K3.1-Pro`, `Reflection-Beam-1.0`; **4,193** C1-verified programs). |
 
-| Platform | Partner track ID | Settled spend (Dec 9) | Open reservations | Cap | What ran there |
-|---|---|---:|---:|---:|---|
-| **Modal** | `modal` | **$151.21** (`$151.2059`, 189 entries) | $0.00 | $230.00 | Halo LoRA smokes, Qwen3-4B SFT (E1), offline GRPO (E4), DPO/RFT sweep, online GRPO (`RL-ONLINE` on 2×H200, `$11.78`), Qwen NYPL-free SMPO release retrain & L40S replays (`$5.48`), Glimmer NYPL-free R1b/Targeted gates & hard/B6 evals (`$11.14`), and multi-seed vLLM/Transformers evaluations. **TODO-FINAL** Round 3 + final eval total. |
-| **Nebius Token Factory** | `nebius` | **$71.22** (`$71.2181`, 19 entries) | $8.29 | $150.00 | Open-weight teacher inference & data generation: PF-RealWorld-656 dual-consensus amendment factory (`$10.96`), Execution-Guided Surgical Repair with `openai/gpt-oss-120b` (Qwen `$0.32` / 673 calls, Glimmer `$0.26` / 478 calls, Ministral `$0.54` / 1,164 calls), baselines, and frontier multi-teacher verified pools (`DeepSeek-V4-Pro`, `Kimi-K3.1-Pro`, `Nemotron-3-Ultra-550b-a55b`, `GLM-5.4`, `Muse-Spark-open`, `Qwen3.8-27B`, `MiniMax-M3.1-Flash`, `Reflection-Beam`; **5,568** C1-verified programs in the staged public teacher pool). |
-| **Baseten** | `baseten` | **$34.16** (`$34.1617`, 11 entries) | $0.0014 | $200.00 | Open-weight teacher inference (`DeepSeek-V4-Flash`, `DeepSeek-V4.1-Flash`, `Kimi-K3`, `Kimi-K3.1-Pro`, `Reflection-Beam-1.0`) for PF-RealWorld consensus, DATA-V2 staging, and the frontier multi-teacher pool (`$21.61` in `TEACHER-POOL`; **4,193** C1-verified programs in the staged public teacher pool). |
-| **OpenRouter** | `openrouter` | **$4.70** (`$4.6978`, 8 entries) | $0.00 | $15.00 | Frontier teacher sampling and multi-model compile-once baselines (`$0.19` baselines + `$4.51` in `TEACHER-POOL`), contributing **1,880** C1-verified open-weight programs (`DeepSeek-V4.1-Flash`, `Qwen4-35B-A3B`, `MiMo-v2.6-Flash`) to the staged public teacher pool plus hard-subset diagnostic comparisons (proprietary models withheld from the public open-weight training export). |
-| **Firecrawl** (with **Tavily**) | `firecrawl` | **150.0 credits** Firecrawl (3 entries) + **30.0 credits** Tavily (1 entry) | 400.0 Firecrawl / 300.0 Tavily | 11,025 / 50,000 credits | Real-world public policy sourcing: Screen v2 domain research (`12` Firecrawl credits); PF-RealWorld 16-source public-sector scrape (`15` Firecrawl credits; 5 accepted sources — State of Maine and City of Phoenix retained as facts-only derivatives, 14 NYPL amendments withheld from public release); DATA-V2 staging (`123` Firecrawl credits across 22 firewall-clean public pages + `30` Tavily URL discovery queries). |
+## Other compute and API platforms (not claimed in `ft-meta` `partner_tracks`)
 
-## Other compute and API platforms (not claimed in `partner_tracks`)
-
-| Platform | Settled spend (Dec 9) | Open reservations | What ran there |
-|---|---:|---:|---|
-| **Hugging Face Jobs** | **95.06 credits** (`95.0615`, 96 entries) | 1.10 credits | Primary Halo training and vLLM evaluation backend for 1×H200 Muse-Glimmer-30B (rollouts, smokes, SMPO R1/R2/NYPL-free training, evals; R1 SMPO train 1.59 credits / 1,079 s), 1×RTX 6000 PRO Qwen3-4B (rollouts, DPO/RFT/SDPO/SMPO training, HF-R1/R2/R3 evals; seed-101 train 0.92 credits / 1,129 s), and Ministral-3-8B SMPO/SDPO runs (`6.69` credits in MISTRAL-R2). **TODO-FINAL** Round 3 + final eval total. |
-| **Daytona** | **$0.00** (0 entries) | $0.00 | **Not used.** No Daytona sandboxes ran; all C1 rule execution and verification ran locally in deterministic restricted-Python sandboxes. |
-| **White Circle** | **$0.00** (4 entries) | $1.00 | **Feasibility probes only — not claimed in `partner_tracks`.** Ran 4 synthetic inline-policy amendment checks (`WC-GUARD`, 4/4 expected flags, `$0.00` workspace billing; head-to-head comparison paused under platform terms §3(b)(x)), plus a 2-trajectory probe (6 events, `$0.00`) and a 2-step Brev `RL-MULTI` shaping smoke (`$1.00` open reservation pending final billing; emitted 0 tool calls and was parked). White Circle did not score training trajectories for any submitted `ft-meta` or `ft-hf` model. |
-| **OpenAI** | **$27.00** (`$27.0013`, 9 entries) | $9.50 | Compile-once frontier baselines (`$2.67`), blind adjudication of 17 sealed real-statutes eval fixtures (`$0.03`, 34/34 match), and internal `TEACHER-POOL` diagnostic frontier benchmarks (`$24.30`; withheld from the public open-weight HF dataset). |
-| **SubQ** | **$20.62** (2 entries) | $0.00 | Internal `TEACHER-POOL` diagnostic comparison (`subq-savant-1.4`; withheld from the public open-weight HF dataset). |
-| **NVIDIA Brev** | **$0.00** (0 settled) | $7.40 | Single 2×L40S `RL-MULTI` smoke instance (`3 + 2` optimizer steps, 0 tool calls, instance deleted, lane parked; `$7.40` held pending final supplier invoice). |
-| **Lovable** | **0 credits** | 0 | **Not used** as of Dec 9. Omit `lovable` from `partner_tracks` unless a public Lovable writeup/demo is deployed before freeze (**TODO-FINAL**). |
+| Platform | Reconciled spend (Dec 14) | What ran there |
+|---|---:|---|
+| **Hugging Face Jobs** | **147.60 credits** | Halo training and matched vLLM evaluations across Muse-Glimmer-30B, Qwen3-4B, and Ministral-3-8B. |
+| **Vast.ai (`spot` / On-Demand)** | **$58.00** | Official Check #8 3-seed matched release evaluations, prospective sealed 24-AST `fresh_blind_v5` + `Base + H-020` controls, and on-policy K=8 harvest/training runs on 96 GB `RTX_PRO_6000_WS`. |
+| **Google Colab (Ultra / Pro)** | **502.67 CU** | Matched offline vLLM screening gates, Ministral-3-8B `H-018` 2-seed replication, and causal SMPO ladder ablations. |
+| **NVIDIA Brev** | **$99.59** | Multi-GPU Halo training and online DAPO/MaxRL experiments. |
+| **OpenAI** | **$34.63** | Compile-once frontier baselines, blind adjudication of sealed real-statutes fixtures, and upstream QA verification (`gpt-6.2-sol`, `gpt-6-luna`). |
+| **OpenRouter** | **$11.07** | Frontier teacher sampling and open-weight baselines (1,880 C1-verified open-weight programs). |
+| **Firecrawl / Tavily** | **680 / 340 credits** | Public-sector statute discovery and real-world policy sourcing (eCFR, State of Maine, City of Phoenix, Catala, OPA). |
+| **Lightning / SubQ / Daytona / Nebius Cloud / White Circle** | **$24.07 / $20.62 / $2.48 / $4.14 / $0.25** | Supplementary GPU runs, internal diagnostic baselines, sandbox checks, and feasibility probes (White Circle did not score training rewards for submitted `ft-meta` weights). |

@@ -842,7 +842,11 @@ def render_prompt(item: ToolUseItem, *, tokenizer=None, enable_thinking: bool = 
     if tokenizer is not None and callable(getattr(tokenizer, "apply_chat_template", None)):
         tpl_kw: dict[str, Any] = {}
         raw_tpl = getattr(tokenizer, "chat_template", None)
-        if isinstance(raw_tpl, str) and "strftime_now(" in raw_tpl:
+        if isinstance(raw_tpl, str) and "<atem:function_calls>" in raw_tpl:
+            from .chat_template import muse_glimmer_template
+
+            tpl_kw["chat_template"] = muse_glimmer_template()
+        elif isinstance(raw_tpl, str) and "strftime_now(" in raw_tpl:
             try:
                 from .chat_template import eval_template
 

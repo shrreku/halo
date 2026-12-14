@@ -1,0 +1,112 @@
+{
+  "schema": "policyforge-wave-a-evidence-v1",
+  "track": "ft-meta",
+  "locked_at_utc": "2026-12-14T03:56:00Z",
+  "base_model": {
+    "repo": "meta-models/Muse-Glimmer-30B",
+    "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7",
+    "license": "apache-2.0"
+  },
+  "adapter": {
+    "repo": "shreku/policyforge-muse-glimmer-30b-n3-clean",
+    "revision": "4faafe53b2de549e5fa3fca89d65ffef5b5cab8c",
+    "primary_seed": 303,
+    "primary_file_sha256": "43312771c4b49f40c07a4c2bc0cca8db786178ef9349ba27f98f961af61bba60",
+    "replication_seed": 101,
+    "bf16_merge_s303": {"cos": 0.9694, "proj": 0.9948, "ret_err": 0.2539, "passed": true},
+    "bf16_merge_s101": {"cos": 0.9687, "proj": 0.9945, "ret_err": 0.2569, "passed": true}
+  },
+  "training_dataset": {
+    "repo": "shreku/policyforge-n3-clean-atem-native",
+    "revision": "42f6e3f2f1ad4f3ec7eb389275e832829aa31bb4",
+    "file": "n3_clean_atem_native.jsonl",
+    "sha256": "56f7564470f10d7f15aeaad0f2d93ae828f1c68288af866d6f5b8bd5171ac291",
+    "rows": 801,
+    "firewall_conflicts": 0
+  },
+  "eval_environment": {
+    "image": "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0",
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
+    "decoding": "greedy temperature=0.0, max_new_tokens=1024, batch_size=64, prefix_caching=false",
+    "fresh_blind_v5_suite_sha256": "1e8a7c1599313af0e07d055596f28c36fd4b20a94f39876b2abdb8aba9d76531"
+  },
+  "results": {
+    "base_e0": {
+      "fresh_blind_v5_macro_b1": 0.8241,
+      "fresh_blind_v5_reopen_recall": 0.8576,
+      "fresh_blind_v5_far": 0.1069,
+      "fresh_blind_v5_invalid_rate": 0.0382,
+      "fresh_blind_v5_periodic": 0.4760,
+      "fresh_blind_v5_cross_table": 0.8344,
+      "fresh_blind_v5_marginal": 0.9552,
+      "fresh_blind_v5_precedence": 1.0000,
+      "fresh_blind_v5_stateful": 0.8063,
+      "fresh_blind_v5_sparse": 0.8729,
+      "dev_3seed_mean_b1": 0.9894,
+      "dev_hard_3seed_mean_b1": 0.4257,
+      "real_statutes_b1": 0.9915,
+      "screen_v2_b1": 0.7708,
+      "tool_use_overall": 0.9375,
+      "tool_use_far": 0.0938,
+      "tool_use_clarify": 0.8125,
+      "b6_ifeval": "36/42",
+      "b6_gsm8k": "178/200",
+      "b6_mmlu_pro": "137/200"
+    },
+    "n3_clean_s303": {
+      "fresh_blind_v5_macro_b1": 0.9054,
+      "fresh_blind_v5_delta_vs_base": 0.0813,
+      "fresh_blind_v5_reopen_recall": 0.9280,
+      "fresh_blind_v5_far": 0.0460,
+      "fresh_blind_v5_invalid_rate": 0.0069,
+      "fresh_blind_v5_periodic": 0.8823,
+      "fresh_blind_v5_cross_table": 0.9167,
+      "fresh_blind_v5_marginal": 0.9583,
+      "fresh_blind_v5_precedence": 1.0000,
+      "fresh_blind_v5_stateful": 0.8677,
+      "fresh_blind_v5_sparse": 0.8073,
+      "dev_3seed_mean_b1": 0.9936,
+      "dev_hard_3seed_mean_b1": 0.5071,
+      "real_statutes_b1": 1.0000,
+      "screen_v2_b1": 0.7656,
+      "tool_use_overall": 0.9875,
+      "tool_use_far": 0.0,
+      "tool_use_clarify": 1.0,
+      "b6_ifeval": "42/42",
+      "b6_gsm8k": "190/200",
+      "b6_mmlu_pro": "149/200"
+    },
+    "n3_clean_s101": {
+      "fresh_blind_v5_macro_b1": 0.8830,
+      "fresh_blind_v5_delta_vs_base": 0.0589,
+      "fresh_blind_v5_reopen_recall": 0.9007,
+      "fresh_blind_v5_far": 0.0491,
+      "fresh_blind_v5_invalid_rate": 0.0069,
+      "fresh_blind_v5_periodic": 0.7552,
+      "fresh_blind_v5_cross_table": 0.9167,
+      "fresh_blind_v5_marginal": 0.9583,
+      "fresh_blind_v5_precedence": 1.0000,
+      "fresh_blind_v5_stateful": 0.8094,
+      "fresh_blind_v5_sparse": 0.8583,
+      "dev_3seed_mean_b1": 0.9872,
+      "dev_hard_3seed_mean_b1": 0.6431,
+      "real_statutes_b1": 1.0000,
+      "screen_v2_b1": 0.7240,
+      "tool_use_overall": 0.9875,
+      "tool_use_far": 0.0,
+      "tool_use_clarify": 1.0,
+      "b6_ifeval": "39/42",
+      "b6_gsm8k": "190/200",
+      "b6_mmlu_pro": "154/200"
+    },
+    "base_plus_h020_prompt_control": {
+      "primary_endpoint_valid": false,
+      "prompt_mode": "strong_contract",
+      "fresh_blind_v5_macro_b1": 0.9366,
+      "fresh_blind_v5_reopen_recall": 0.9514,
+      "fresh_blind_v5_far": 0.0187,
+      "fresh_blind_v5_invalid_rate": 0.0,
+      "note": "Disclosed non-primary prompt-vs-weight control showing contract prompting reaches 0.9366 on fresh_blind_v5, whereas N3-Clean internalizes +7.01 pp (2-seed mean) into weights at zero prompt overhead plus weight-only gains on Tool-Use-80, B6, and dev-hard."
+    }
+  }
+}

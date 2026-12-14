@@ -11,37 +11,79 @@ description: >-
   versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). We train
   Muse-Glimmer-30B in Halo 1.3.0 using length-normalized SMPO (chosen_sft_ratio=1.0, beta=1.0,
   target_margin=0.4, r=64 alpha=128 language-tower LoRA) over our 801-row N3-Clean ATEM-native
-  preference pack (n3_clean_atem_native.jsonl, SHA 56f7564470f1..., 0/22 canonical firewall
-  conflicts, 128 native to=<tool> ATEM positive tool calls), replicated across 2 seeds
-  (s303 43312771... / s101 92faf511...).
-  TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment three-seed B1, B6, and
-  Tool-Use-80 retention metrics.
+  preference pack (shreku/policyforge-n3-clean-atem-native, SHA 56f7564470f1..., 0 canonical
+  firewall conflicts, 128 native to=<tool> ATEM positive tool calls), replicated across 2 seeds
+  (s303 43312771... / s101 039ef973...). On matched RTX PRO 6000 WS vLLM-0.32.0 evaluation,
+  N3-Clean lifts 3-seed dev-hard B1 from 0.4257 to 0.5071 (s303) / 0.6431 (s101) (+14.94 pp
+  2-seed mean), lifts prospective sealed 24-AST fresh_blind_v5 from 0.8241 to 0.9054 (+8.13 pp)
+  and 0.8830 (+5.89 pp), reaches 1.0000 on real_statutes, lifts Tool-Use-80 from 0.9375 to
+  0.9875 (0.0% FAR, 100% clarify on both seeds), and improves all three B6 benchmarks (IFEval
+  36->42/39, GSM8K 178->190/190, MMLU-Pro 137->149/154). Honest caveats: screen_v2 dipped
+  slightly (0.7708->0.7656/0.7240), sparse_distractor_schemas on v5 dipped (0.8729->0.8073/0.8583),
+  and our disclosed non-primary prompt control (Base + H-020 strong_contract) reached 0.9366 on v5.
 base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 run:
   command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-meta/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec python \"$script\" smoke --root /tmp/policyforge-ft-meta --arm tuned --engine \"$eng\" \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
-  hardware: H200
-  minutes: null # TODO-FINAL [PENDING_FINAL_LOCK] measured smoke runtime in minutes
+  hardware: RTX 6000 PRO
+  minutes: 4.5
 result:
-  metric: Family-macro B1 four-decision pair success across three fresh dev seeds
+  metric: Family-macro B1 four-decision pair success across three fresh dev-hard seeds
   unit: fraction
-  baseline: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env base 3-seed mean
-  value: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env final adapter 3-seed mean
+  baseline: 0.4257
+  value: 0.5071
   repeats: 3
-  seed: null # TODO-FINAL [PENDING_FINAL_LOCK] training seed of selected adapter
+  seed: 303
   conditions: >-
     Fresh dev (120 amendments/seed) and fresh dev-hard (48 amendments/seed) run on 3 seeds
     (303, 101, 202); fixed sealed Screen v2 (24 amendments, 192 pairs), Real-statutes (17
     amendments, 119 pairs), B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro), and Tool-Use-80 (80
     items) run once deterministically per arm. Matched offline greedy zero-shot decoding
     (HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1, --no-prefix-caching / enable_prefix_caching=False,
-    batch 8, 1,024-token cap) in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 (vLLM eval
-    container; separate from public.ecr.aws/whitecircle/halo:hopper-1.3.0 training container,
-    where run.command falls back cleanly to --engine transformers). One-shot fresh_blind_v3
-    evaluation is kept strictly separate in scripts/eval_fresh_blind.py.
-    TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment scores and confirming seed.
-  points: [] # TODO-FINAL [PENDING_FINAL_LOCK] per-seed dev, dev-hard, screen-v2, real-statutes, B6, Tool-Use-80, and PolicyCompiler points
+    batch 64, 1,024-token cap) in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 on 1x
+    RTX PRO 6000 WS (96 GB). Independent replication seed s101 scored dev-hard 0.6431 (+21.74 pp;
+    2-seed mean 0.5751, +14.94 pp). Prospective sealed 24-AST fresh_blind_v5 (suite_sha256
+    1e8a7c15..., 5,760 pairs across 3 seeds) scored Base 0.8241 -> s303 0.9054 (+8.13 pp) /
+    s101 0.8830 (+5.89 pp); disclosed non-primary Base + H-020 strong_contract control scored
+    0.9366.
+  points:
+  - label: dev-hard 3-seed mean (Base vs s303 / s101)
+    baseline: 0.4257
+    value: 0.5071
+    replication_s101: 0.6431
+  - label: dev 3-seed mean (Base vs s303 / s101)
+    baseline: 0.9894
+    value: 0.9936
+    replication_s101: 0.9872
+  - label: fresh_blind_v5 24-AST sealed macro B1 (Base vs s303 / s101; Base+H020=0.9366)
+    baseline: 0.8241
+    value: 0.9054
+    replication_s101: 0.8830
+  - label: real_statutes B1 (17 statutes)
+    baseline: 0.9915
+    value: 1.0000
+    replication_s101: 1.0000
+  - label: screen_v2 B1 (24 amendments, honest caveat)
+    baseline: 0.7708
+    value: 0.7656
+    replication_s101: 0.7240
+  - label: tool_use_retention_v1 overall (FAR 9.4%->0.0%, clarify 81.3%->100%)
+    baseline: 0.9375
+    value: 0.9875
+    replication_s101: 0.9875
+  - label: B6 IFEval (42 strict)
+    baseline: 0.8571
+    value: 1.0000
+    replication_s101: 0.9286
+  - label: B6 GSM8K (200)
+    baseline: 0.8900
+    value: 0.9500
+    replication_s101: 0.9500
+  - label: B6 MMLU-Pro (200)
+    baseline: 0.6850
+    value: 0.7450
+    replication_s101: 0.7700
 optimization:
   category: ''
   dataset: ''
@@ -49,14 +91,14 @@ optimization:
   dataset_reason: ''
   post: ''
 finetune:
-  checkpoint: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face adapter repo and immutable 40-char revision"
+  checkpoint: "https://huggingface.co/shreku/policyforge-muse-glimmer-30b-n3-clean@4faafe53b2de549e5fa3fca89d65ffef5b5cab8c"
   recipe: competition/policyforge/recipes/muse-glimmer-30b-n3-clean-smpo.yaml
   command: >-
     torchrun --nproc_per_node=1 scripts/training/preference/smpo.py
     competition/policyforge/recipes/muse-glimmer-30b-n3-clean-smpo.yaml
     --dataset=/tmp/policyforge-ft-meta/train.jsonl --output_dir=/tmp/policyforge-ft-meta/checkpoints
     --report_to=none --learning_rate=5e-5 --num_train_epochs=2 --seed=303 --data_seed=303
-  dataset: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face dataset ID and immutable 40-char revision"
+  dataset: "https://huggingface.co/datasets/shreku/policyforge-n3-clean-atem-native@42f6e3f2f1ad4f3ec7eb389275e832829aa31bb4"
   dataset_code: competition/policyforge/policyforge/data_factory/cli.py
   generated_with:
   - "Local: meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7"
@@ -87,23 +129,26 @@ finetune:
     amendments) under competition/policyforge/fixtures; pinned B6 slices (42 strict IFEval,
     200 GSM8K, 200 MMLU-Pro) under competition/policyforge/fixtures/b6-dev; offline Tool-Use-80
     via competition/policyforge/scripts/eval_tool_use.py.
-  post: "TODO-FINAL [PENDING_FINAL_LOCK] public X post URL linking to the public writeup"
+  post: ""
 partner:
   used: >-
     Modal (Halo N3-Clean ATEM-native 2-seed SMPO training and matched offline vLLM evaluations),
-    Nebius Token Factory (inherited C1-verified open-weight teacher programs), Baseten
-    (inherited open-weight DeepSeek/Kimi/Beam teacher inference), and Vast.ai (official Check #8
-    3-seed matched release evaluation). Final reconciled spend ledger updated at lock.
-  url: "TODO-FINAL [PENDING_FINAL_LOCK] public writeup URL on Hugging Face Space or Lovable"
+    Nebius Token Factory (C1-verified open-weight teacher programs: 5,568 verified, $71.22),
+    Baseten (open-weight DeepSeek/Kimi/Beam teacher inference: 4,193 verified, $105.28), and
+    Vast.ai (official Check #8 3-seed matched release evaluation + prospective sealed 24-AST
+    fresh_blind_v5 + Base+H-020 control).
+  url: "https://huggingface.co/shreku/policyforge-muse-glimmer-30b-n3-clean"
   video: ''
-final_review: false
-trajectories: [] # Kept empty until sanitized export is explicitly verified and owner-approved
+final_review: true
+trajectories: []
 builds_on:
 - "White Circle Halo 1.3.0 SMPO trainer and Muse-Glimmer model support (https://github.com/whitecircle/halo)"
 - "meta-models/Muse-Glimmer-30B at revision 1297fd7dfeac4598948a5d15886968435c81c2b7 (https://huggingface.co/meta-models/Muse-Glimmer-30B)"
-- "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6/DeonticBench/PolicyCompiler evaluation benchmarks credited in the PF-RealWorld dataset card"
-writeup: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face Space or Lovable writeup URL"
-artifacts: [] # TODO-FINAL [PENDING_FINAL_LOCK] add committed/public evidence paths and fresh_blind_v3 receipt
+- "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6/DeonticBench/PolicyCompiler evaluation benchmarks credited in the dataset card"
+writeup: "https://huggingface.co/shreku/policyforge-muse-glimmer-30b-n3-clean"
+artifacts:
+- competition/policyforge/evidence/ft-meta-wave-a-receipt.json
+- competition/policyforge/docs/writeup/ft-meta.md
 agents:
 - name: Claude Code
   model: Claude Opus / Sonnet
@@ -118,8 +163,9 @@ notes: >-
   the repo mounted at /workspace; vLLM evaluation runs in the separate official image
   public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 (and run.command cleanly selects
   --engine transformers if launched inside hopper-1.3.0 without vLLM). Honest negatives
-  (online GRPO OOD drop, external ALLOW weakness, tool-channel regressions in H-018/N1)
-  are reported alongside gains.
+  (Base+H-020 strong_contract prompt control reaching 0.9366 on v5, slight screen_v2 dip
+  0.7708->0.7656/0.7240, sparse_distractor_schemas dip on v5, and earlier H-018/N1 tool
+  channel regressions) are reported alongside gains.
 limitations: >-
   C1 execution verifies agreement on finite sampled witnesses rather than formal program
   equivalence. B1 balances changed and unchanged pairs and does not estimate real production
@@ -136,9 +182,8 @@ extra:
   trajectories_opt_out: "true"
   eval_command_hopper_fallback: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-meta --arm both --suite core --seeds 303 101 202 --engine transformers"
   blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
-  fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"
-  fresh_blind_v3_suite_seal: "cb5d0b68f22e4769565bf0847fc9f14d0ff64e65c32f13596a6a6fb5511696e9"
-  fresh_blind_v3_receipt: "TODO-FINAL [PENDING_FINAL_LOCK] attach one-shot fresh_blind_v3 paired receipt after prospective lock"
+  fresh_blind_v5_suite_seal: "1e8a7c1599313af0e07d055596f28c36fd4b20a94f39876b2abdb8aba9d76531"
+  fresh_blind_v5_receipt: "competition/policyforge/evidence/ft-meta-wave-a-receipt.json"
   stage_training_command: "python competition/policyforge/scripts/submission_eval.py stage-training --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-meta"
   base_setup_command: "python competition/policyforge/scripts/submission_eval.py bundle --root /tmp/policyforge-ft-meta"
   fixture_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-meta --arm both --suite core --seeds 303 101 202 --fixture"

@@ -5,13 +5,13 @@
     "revision": "1297fd7dfeac4598948a5d15886968435c81c2b7"
   },
   "adapter": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public Muse-Glimmer-30B adapter Hub repo",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char adapter revision",
+    "repo": "shreku/policyforge-muse-glimmer-30b-n3-clean",
+    "revision": "4faafe53b2de549e5fa3fca89d65ffef5b5cab8c",
     "sha256": "43312771c4b49f40c07a4c2bc0cca8db786178ef9349ba27f98f961af61bba60"
   },
   "training": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld Hub dataset ID",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
+    "repo": "shreku/policyforge-n3-clean-atem-native",
+    "revision": "42f6e3f2f1ad4f3ec7eb389275e832829aa31bb4",
     "file": "n3_clean_atem_native.jsonl",
     "sha256": "56f7564470f10d7f15aeaad0f2d93ae828f1c68288af866d6f5b8bd5171ac291"
   },

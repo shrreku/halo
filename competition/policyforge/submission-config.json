@@ -5,14 +5,14 @@
     "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475"
   },
   "adapter": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public Gemma-4-26B-A4B M3-D-Clean adapter Hub repo",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char adapter revision",
-    "sha256": "TODO-FINAL [PENDING_FINAL_LOCK] adapter_model.safetensors SHA-256"
+    "repo": "shreku/policyforge-gemma4-31b-v94-r32",
+    "revision": "fe88e28f67a7c787aeb6e3f312e71592fec1b83f",
+    "sha256": "35105ade0e49bae410c04d46faf20a5b1eb3fed3229414df2d3d0a67b8dff736"
   },
   "training": {
-    "repo": "TODO-FINAL [PENDING_FINAL_LOCK] public PF-RealWorld M3-D-Clean Hub dataset ID",
-    "revision": "TODO-FINAL [PENDING_FINAL_LOCK] immutable 40-char dataset revision",
-    "file": "w3_h200_train.jsonl",
+    "repo": "shreku/policyforge-v94-onpolicy-gemma4",
+    "revision": "bc1872ac2d4a30e60882debaaeea0a9f03dd7084",
+    "file": "data_v9_4_onpolicy_gemma.jsonl",
     "sha256": "8a29b24f4355c10841b9b3fa546dca0d0c1340762851e829773dca162bd10cc8"
   },
   "template_sha256": "f62373c358770a4917242d82589701d570b639fc2f97721e9cae437392ab11aa"

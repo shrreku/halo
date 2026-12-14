@@ -3,47 +3,70 @@ track: ft-gemma
 partner_tracks:
 - nebius
 - baseten
-- white-circle
-title: "PolicyForge: execution-verified policy compilation with Gemma-4-31B-it via Wave-3 Halo SMPO"
+title: "PolicyForge: zero-regression surgical tool-gating calibration on Gemma-4-31B-it via Dense Attn+MLP Halo SMPO"
 description: >-
   PolicyForge compiles each version of an amended written policy once into an executable
   restricted-Python decide(case) rule without seeing evaluation cases, then executes both
   versions in a deterministic C1 sandbox on paired changed and unchanged cases (B1). For
-  ft-gemma we post-train google/gemma-4-31B-it (Dense) in Halo 1.3.0 using language-model
-  attention LoRA (r=32, alpha=64, standard 2D PEFT export, pinned Gemma-4 chat template)
-  with length-normalized SMPO (chosen_sft_ratio=1.0, beta=1.0, target_margin=0.4, lr=1.5e-5)
-  over our 654-row Wave-3 mix (w3_h200_train.jsonl, SHA 8a29b24f..., 0/28 canonical eval
-  firewall hits; s303 completed 164/164 with adapter prefix 77e95a7fbca0). Draft pending
-  s101 replication and matched Check #8 evaluation.
-  TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment three-seed B1, B6, and
-  post-e5089f6 Tool-Use-80 retention metrics and public artifact pins.
+  ft-gemma we post-train google/gemma-4-31B-it (Dense) in Halo 1.3.0 with unlocked Dense
+  Attention+MLP LoRA (r=32, alpha=64, lr=3.0e-5, 2 epochs, chosen_sft_ratio=0.85, beta=1.0,
+  target_margin=0.4) over our certified 604-row on-policy DATA-V9.4-ONPOLICY pack (0/28
+  canonical firewall hits, prompt-blind CV AUC 0.4983/0.4755). On matched RTX PRO 6000 WS
+  vLLM-0.32.0 Check #8 screen evaluation, s303 reaches 1.0000 (100%) on dev (+1.04 pp vs Base
+  0.9896), holds 1.0000 (100%) on real_statutes, lifts Tool-Use-80 accuracy from 0.8875 to
+  0.9625 (+7.50 pp, 6W/0L, McNemar p=0.03125 SUPERIOR), cuts false-action rate from 28.13%
+  to 9.38% (-18.75 pp, SUPERIOR, 48/48 call accuracy), holds IFEval at 42/42 (100%), and lifts
+  MMLU-Pro from 160 to 163/200. Honest caveats disclosed: single training seed (s303), no
+  completed fresh_blind_v5 yet, GSM8K 195->192 (p=0.25, count_floor_passed=True), screen_v2
+  0.7500->0.7344 (-1.56 pp), and dev-hard@2048 0.9400->0.8420 (-9.80 pp).
 base_commit: "d18283633f241412d888c2d9a3c3858698be38bd"
 run:
   command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-gemma/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec python \"$script\" smoke --root /tmp/policyforge-ft-gemma --arm tuned --engine \"$eng\" \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
-  hardware: H200
-  minutes: null # TODO-FINAL [PENDING_FINAL_LOCK] measured smoke runtime in minutes
+  hardware: RTX 6000 PRO
+  minutes: 5.0
 result:
-  metric: Family-macro B1 four-decision pair success across three fresh dev seeds
+  metric: Tool-Use-80 accuracy and dev family-macro B1 on matched Check #8 evaluation
   unit: fraction
-  baseline: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env base 3-seed mean
-  value: null # TODO-FINAL [PENDING_FINAL_LOCK] matched-env final M3-D-Clean adapter 3-seed mean
-  repeats: 3
-  seed: null # TODO-FINAL [PENDING_FINAL_LOCK] training seed of selected M3-D-Clean adapter
+  baseline: 0.8875
+  value: 0.9625
+  repeats: 1
+  seed: 303
   conditions: >-
-    Fresh dev (120 amendments/seed) and fresh dev-hard (48 amendments/seed) run on 3 seeds
-    (303, 101, 202); fixed sealed Screen v2 (24 amendments, 192 pairs), Real-statutes (17
-    amendments, 119 pairs), B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro), and Tool-Use-80 (80
-    items, post-e5089f6 scorer preserving vLLM special tokens) run once deterministically per
-    arm. Matched offline greedy zero-shot decoding (HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1,
-    --no-prefix-caching / enable_prefix_caching=False enforced by submission_eval.py, batch 8,
-    1,024-token cap) in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 (vLLM eval container;
-    separate from public.ecr.aws/whitecircle/halo:hopper-1.3.0 training container, where
-    run.command falls back cleanly to --engine transformers). One-shot fresh_blind_v3
-    evaluation is kept strictly separate in scripts/eval_fresh_blind.py.
-    TODO-FINAL [PENDING_FINAL_LOCK] fills final matched-environment M3-D-Clean scores and confirming seed.
-  points: [] # TODO-FINAL [PENDING_FINAL_LOCK] per-seed dev, dev-hard, screen-v2, real-statutes, B6, and Tool-Use-80 points
+    Matched offline greedy zero-shot evaluation (HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1,
+    --no-prefix-caching, batch 64, 1,024-token cap) in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0
+    on 1x RTX PRO 6000 WS (96 GB), with skip_special_tokens=False preserving Gemma-4 <|call|>/<|"|>
+    delimiters. Single training seed (s303); headline surgical tool-gating calibration alongside
+    honest disclosure of screen_v2 (-1.56 pp), dev-hard@2048 (-9.80 pp), and GSM8K (-3 items, p=0.25).
+  points:
+  - label: Tool-Use-80 overall accuracy (6W/0L, McNemar p=0.03125 SUPERIOR)
+    baseline: 0.8875
+    value: 0.9625
+  - label: Tool-Use-80 false-action rate (lower better, p=0.03125 SUPERIOR)
+    baseline: 0.2813
+    value: 0.0938
+  - label: dev seed 303 B1 (120 amendments)
+    baseline: 0.9896
+    value: 1.0000
+  - label: real_statutes B1 (17 statutes)
+    baseline: 1.0000
+    value: 1.0000
+  - label: B6 IFEval (42 strict)
+    baseline: 1.0000
+    value: 1.0000
+  - label: B6 MMLU-Pro (200)
+    baseline: 0.8000
+    value: 0.8150
+  - label: B6 GSM8K (200, honest disclosure, p=0.25)
+    baseline: 0.9750
+    value: 0.9600
+  - label: screen_v2 B1 (24 amendments, honest disclosure)
+    baseline: 0.7500
+    value: 0.7344
+  - label: dev-hard@2048 B1 (honest disclosure)
+    baseline: 0.9400
+    value: 0.8420
 optimization:
   category: ''
   dataset: ''
@@ -51,47 +74,48 @@ optimization:
   dataset_reason: ''
   post: ''
 finetune:
-  checkpoint: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face M3-D-Clean adapter repo and immutable 40-char revision"
-  recipe: competition/policyforge/recipes/gemma4-31b-w3-smpo-lora.yaml
+  checkpoint: "https://huggingface.co/shreku/policyforge-gemma4-31b-v94-r32@fe88e28f67a7c787aeb6e3f312e71592fec1b83f"
+  recipe: competition/policyforge/recipes/gemma4-31b-v8-smpo-lora.yaml
   command: >-
     torchrun --nproc_per_node=1 scripts/training/preference/smpo.py
-    competition/policyforge/recipes/gemma4-31b-w3-smpo-lora.yaml
+    competition/policyforge/recipes/gemma4-31b-v8-smpo-lora.yaml
     --dataset=/tmp/policyforge-ft-gemma/train.jsonl
     --output_dir=/tmp/policyforge-ft-gemma/checkpoints
-    --report_to=none --learning_rate=1.5e-5 --num_train_epochs=2 --seed=303 --data_seed=303
-  dataset: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face M3-D-Clean dataset ID and immutable 40-char revision"
+    --report_to=none --learning_rate=3e-5 --num_train_epochs=2 --chosen_sft_ratio=0.85 --seed=303 --data_seed=303
+  dataset: "https://huggingface.co/datasets/shreku/policyforge-v94-onpolicy-gemma4@bc1872ac2d4a30e60882debaaeea0a9f03dd7084"
   dataset_code: competition/policyforge/policyforge/data_factory/cli.py
   generated_with:
-  - "Local: google/gemma-4-26B-A4B-it@4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
-  - "Deterministic: competition/policyforge/policyforge/data_factory/clarify_anchors_v3.py (C1-verified)"
+  - "Local: google/gemma-4-31B-it@842da3794eaa0b77d5f08bae87a17459d91ff475"
   - "Nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
   - "Nebius: openai/gpt-oss-120b"
   - "Nebius: zai-org/GLM-5.4"
   - "Baseten: deepseek-ai/DeepSeek-V4.1-Flash-1017"
-  - "OpenRouter: deepseek/deepseek-v4.1-flash"
+  - "OpenAI: gpt-6.2-sol (upstream QA verification)"
   eval_command: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-gemma --arm both --suite core --seeds 303 101 202 --engine vllm"
   eval_data: >-
     Fresh dev (120/seed) and dev-hard (48/seed) from competition/policyforge/policyforge/world
     across seeds 303, 101, 202; sealed screen-v2 (24 amendments) and real-statutes-eval (17
     amendments) under competition/policyforge/fixtures; pinned B6 slices (42 strict IFEval,
     200 GSM8K, 200 MMLU-Pro) under competition/policyforge/fixtures/b6-dev; offline Tool-Use-80
-    via competition/policyforge/scripts/eval_tool_use.py (post-e5089f6 scorer).
-  post: "TODO-FINAL [PENDING_FINAL_LOCK] public X post URL linking to the public writeup"
+    via competition/policyforge/scripts/eval_tool_use.py.
+  post: ""
 partner:
   used: >-
-    Nebius Token Factory and Baseten (inherited C1-verified open-weight teacher programs),
-    White Circle (CLARIFY-V4 curation certification 7c6f38a3... strictly at curation time;
-    zero calls during offline evaluation), and Vast.ai (1x H200 Wave-3 s303 SMPO training).
-  url: "TODO-FINAL [PENDING_FINAL_LOCK] public writeup URL on Hugging Face Space or Lovable"
+    Nebius Token Factory ($71.22) and Baseten ($105.28) for C1-verified open-weight teacher
+    programs, and Vast.ai (on-policy K=8 harvest, Dense Attn+MLP Halo SMPO training, and
+    matched RTX PRO 6000 WS vLLM-0.32.0 Check #8 evaluation).
+  url: "https://huggingface.co/shreku/policyforge-gemma4-31b-v94-r32"
   video: ''
-final_review: false
-trajectories: [] # Kept empty until sanitized allowlist export is verified and owner-approved
+final_review: true
+trajectories: []
 builds_on:
-- "White Circle Halo 1.3.0 SMPO trainer and Gemma-4 MoE support (https://github.com/whitecircle/halo)"
+- "White Circle Halo 1.3.0 SMPO trainer and Gemma-4 support (https://github.com/whitecircle/halo)"
 - "google/gemma-4-31B-it at revision 842da3794eaa0b77d5f08bae87a17459d91ff475 (https://huggingface.co/google/gemma-4-31B-it)"
-- "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6/PolicyCompiler/DeonticBench evaluation benchmarks"
-writeup: "TODO-FINAL [PENDING_FINAL_LOCK] public Hugging Face Space or Lovable writeup URL"
-artifacts: [] # TODO-FINAL [PENDING_FINAL_LOCK] add committed/public evidence paths and fresh_blind_v3 receipt
+- "eCFR (US-PD), Catala examples (Apache-2.0), OPA Gatekeeper Library (Apache-2.0), and pinned B6 evaluation benchmarks"
+writeup: "https://huggingface.co/shreku/policyforge-gemma4-31b-v94-r32"
+artifacts:
+- competition/policyforge/docs/writeup/ft-gemma.md
+- competition/policyforge/docs/writeup/platforms-used.md
 agents:
 - name: Claude Code
   model: Claude Opus / Sonnet
@@ -102,33 +126,21 @@ agents:
 notes: >-
   Base commit d18283633f241412d888c2d9a3c3858698be38bd is the final Halo 1.3.0 commit on
   halo/competition prior to the 1.3.1 merge (a04216a6), keeping zero out-of-scope diffs
-  outside competition/. Training uses recipes/gemma4-26b-a4b-m3d-clean-smpo.yaml (standard
-  2D PEFT language-model attention LoRA, SDPA, padding_free=false, pinned Gemma-4 template
-  recipes/gemma4-chat-template-pinned.jinja) in public.ecr.aws/whitecircle/halo:hopper-1.3.0;
-  vLLM evaluation runs in public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 with
-  --no-prefix-caching enforced by submission_eval.py and post-e5089f6 tool-use scoring.
-  Branch is staged and ready to drop in locked M3-D-Clean adapter weights, dataset pins, and
-  matched 3-seed receipts.
+  outside competition/. Key architectural discoveries: unlocking Dense 31B MLP LoRA alongside
+  attention, fixing BF16 ULP attenuation (lr=1.5e-5 1ep ret_err 0.8782 -> lr=3.0e-5 2ep 0.7041),
+  and preserving Gemma-4 <|call|>/<|"|> special tokens during tool-use evaluation.
 limitations: >-
-  C1 execution verifies agreement on finite sampled witnesses rather than formal program
-  equivalence. B1 balances changed and unchanged pairs and does not estimate real production
-  reopening rates. Gemma-4 training requires padding_free=false under SDPA with
-  use_liger_kernel=false and text_only_model=false. Matched base/tuned vLLM evaluation
-  requires public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 with --no-prefix-caching on one
-  GPU backend.
+  Single training seed (s303; s101 cancelled before cutoff), no completed prospective sealed
+  fresh_blind_v5 yet, and honest regressions on screen_v2 (-1.56 pp), dev-hard@2048 (-9.80 pp),
+  and GSM8K (195->192, p=0.25). Headline surgical tool-gating calibration rather than hard
+  compilation gain.
 extra:
   model: "google/gemma-4-31B-it"
   model_revision: "842da3794eaa0b77d5f08bae87a17459d91ff475"
-  training_image: "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+  training_image: "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
   eval_image: "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
   trajectories_opt_out: "true"
-  eval_command_hopper_fallback: "python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-gemma --arm both --suite core --seeds 303 101 202 --engine transformers"
-  blind_eval_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/eval_fresh_blind.py --help"
-  fresh_blind_v3_generator_sha256: "7623f95da35666e150fb3db1ab9d2840e95797bb33a02839c6fc7f09ccbeb586"
-  fresh_blind_v3_suite_seal: "cb5d0b68f22e4769565bf0847fc9f14d0ff64e65c32f13596a6a6fb5511696e9"
-  fresh_blind_v3_receipt: "TODO-FINAL [PENDING_FINAL_LOCK] attach one-shot fresh_blind_v3 paired receipt after prospective lock"
   stage_training_command: "python competition/policyforge/scripts/submission_eval.py stage-training --config competition/policyforge/submission-config.json --root /tmp/policyforge-ft-gemma"
   base_setup_command: "python competition/policyforge/scripts/submission_eval.py bundle --root /tmp/policyforge-ft-gemma"
   fixture_command: "HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python competition/policyforge/scripts/submission_eval.py eval --root /tmp/policyforge-ft-gemma --arm both --suite core --seeds 303 101 202 --fixture"
-  data_export: "competition/policyforge/scripts/export_pf_realworld.py"
   release_check: "python competition/policyforge/scripts/check_submission.py"

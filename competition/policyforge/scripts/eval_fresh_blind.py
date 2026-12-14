@@ -47,7 +47,12 @@ from policyforge.eval.b1 import score_prepared, summarize  # noqa: E402
 from policyforge.eval.backends import LOCAL_BATCH_SIZE, LOCAL_MAX_NEW_TOKENS, add_max_new_tokens_argument  # noqa: E402
 from policyforge.eval.compile import extract_program  # noqa: E402
 
-PROMPT_MODES = {"standard": "zero_shot", "zero_shot": "zero_shot", "one_shot": "one_shot"}
+PROMPT_MODES = {
+    "standard": "zero_shot",
+    "zero_shot": "zero_shot",
+    "one_shot": "one_shot",
+    "strong_contract": "strong_contract",
+}
 STANDARD_COMPILER_PROMPT_MODE = "zero_shot"
 STANDARD_MAX_NEW_TOKENS = LOCAL_MAX_NEW_TOKENS
 FIXTURES = ("gold", "old_only", "invalid", "mixed")

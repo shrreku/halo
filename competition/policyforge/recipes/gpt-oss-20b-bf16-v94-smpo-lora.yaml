@@ -3,7 +3,7 @@
 model_name_or_path: unsloth/gpt-oss-20b-BF16
 model_revision: 5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e
 trust_remote_code: false
-attn_implementation: flash_attention_4
+attn_implementation: eager
 reset_sinks: false
 bf16: true
 bf16_optimizer: true
@@ -15,8 +15,8 @@ use_grouped_gemm: true
 fp32_grad_reduce: true
 
 use_peft: true
-lora_r: 16
-lora_alpha: 32
+lora_r: 32
+lora_alpha: 64
 lora_dropout: 0.0
 lora_target_modules:
   - q_proj
@@ -44,8 +44,8 @@ max_completion_length: 1536
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
 gradient_accumulation_steps: 16
-num_train_epochs: 1
-learning_rate: 1.2e-05
+num_train_epochs: 2
+learning_rate: 3.0e-05
 lr_scheduler_type: cosine
 warmup_steps: 0.05
 optim: adamw_torch_fused

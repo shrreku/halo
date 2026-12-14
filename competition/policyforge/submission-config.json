@@ -13,7 +13,7 @@
     "repo": "shreku/policyforge-v94-onpolicy-gemma4",
     "revision": "bc1872ac2d4a30e60882debaaeea0a9f03dd7084",
     "file": "data_v9_4_onpolicy_gemma.jsonl",
-    "sha256": "8a29b24f4355c10841b9b3fa546dca0d0c1340762851e829773dca162bd10cc8"
+    "sha256": "03aca771206bbfc0cf702f3e7d030443f607e9bf303c61ad59365a04509a61e4"
   },
   "template_sha256": "f62373c358770a4917242d82589701d570b639fc2f97721e9cae437392ab11aa"
 }

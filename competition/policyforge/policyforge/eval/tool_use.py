@@ -16,6 +16,7 @@ import hashlib
 import html
 import json
 import math
+import os
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -847,16 +848,17 @@ def render_prompt(item: ToolUseItem, *, tokenizer=None, enable_thinking: bool = 
 
             tpl_kw["chat_template"] = muse_glimmer_template()
         elif isinstance(raw_tpl, str) and "strftime_now(" in raw_tpl:
-            try:
-                from .chat_template import eval_template
+            from .chat_template import eval_template
 
-                tpl_kw["chat_template"] = eval_template(raw_tpl)
-            except ValueError:
-                pass
+            tpl_kw["chat_template"] = eval_template(raw_tpl)
         if isinstance(raw_tpl, str) and (
             "<|content_invoke_tool_json|>" in raw_tpl or "emit_thinking_effort" in raw_tpl
         ):
             tpl_kw["reasoning_effort"] = "none"
+        elif isinstance(raw_tpl, str) and "<|channel|>" in raw_tpl:
+            effort_env = (os.environ.get("PF_GPTOSS_REASONING_EFFORT") or "").strip().lower()
+            if effort_env:
+                tpl_kw["reasoning_effort"] = effort_env
         for extra in ({"enable_thinking": bool(enable_thinking)}, {}):
             try:
                 rendered = tokenizer.apply_chat_template(

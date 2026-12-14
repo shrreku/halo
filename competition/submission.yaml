@@ -76,13 +76,13 @@ finetune:
   eval_data: >-
     Fresh dev (120/seed) and dev-hard (48/seed) across seeds 303, 101, 202; sealed screen-v2
     (24) and real-statutes (17); pinned B6 (42 IFEval, 200 GSM8K, 200 MMLU-Pro); offline Tool-Use-80.
-  post: ""
+  post: "https://x.com/shreyashh_s/status/2132383173707489483"
 partner:
   used: >-
     Modal ($408.73 across project), Nebius Token Factory ($71.22), Baseten ($105.28), and
     Vast.ai ($58.00+) for matched H100 NVL and RTX PRO 6000 WS Inkling-2-Mini P=3 training
     and BF16 retention forensics.
-  url: "https://huggingface.co/shreku/policyforge-inkling2-mini-egca-cispo-v2"
+  url: "https://policyforges.lovable.app"
   video: ''
 final_review: true
 trajectories:
@@ -90,7 +90,7 @@ trajectories:
 builds_on:
 - "White Circle Halo 1.3.0 and Inkling-2-Mini support (https://github.com/whitecircle/halo)"
 - "thinkingmachines/Inkling-2-Mini at revision 5703cc202c340ac1bfcaa761345d5fd4cfc1d21c"
-writeup: "https://huggingface.co/shreku/policyforge-inkling2-mini-egca-cispo-v2"
+writeup: "https://policyforges.lovable.app"
 artifacts:
 - competition/policyforge/docs/writeup/platforms-used.md
 agents:

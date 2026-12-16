@@ -1,8 +1,12 @@
 schema: 1
 track: ft-mistral
 partner_tracks:
+- modal
 - nebius
 - baseten
+- firecrawl
+- lovable
+- white-circle
 title: "PolicyForge: execution-verified policy compilation with Ministral-3-8B via H-018 clean Halo SMPO"
 description: >-
   PolicyForge compiles each version of an amended written policy once into an executable
@@ -102,9 +106,13 @@ finetune:
   post: "https://x.com/shreyashh_s/status/2132383173707489483"
 partner:
   used: >-
-    Nebius Token Factory ($71.22) and Baseten ($105.28) for C1-verified open-weight teacher
-    programs and surgical repair synthesis, Google Colab (2-seed H-018 SMPO replication),
-    and Vast.ai (official Check #8 3-seed matched release evaluation + fresh_blind_v5 + Base+H-020).
+    Modal ($408+ across the 7-track campaign), Nebius Token Factory ($71.22, 5,568 C1-verified
+    open-weight teacher programs and surgical repair synthesis), Baseten ($105.28, 4,193 verified
+    teacher programs), Firecrawl (680 credits across real-world policy scraping), Lovable (70.1
+    credits hosting the public interactive writeup and demo at https://policyforges.lovable.app),
+    White Circle (Halo 1.3.0 + 13,875+ live Guardrails API calls including Ministral violation
+    telemetry; 0 live calls in offline evals), Google Colab (2-seed H-018 SMPO replication), and
+    Vast.ai (official Check #8 3-seed matched release evaluation + fresh_blind_v5 + Base+H-020).
   url: "https://policyforges.lovable.app"
   video: ''
 final_review: true

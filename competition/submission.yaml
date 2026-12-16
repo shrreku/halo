@@ -4,6 +4,9 @@ partner_tracks:
 - modal
 - nebius
 - baseten
+- firecrawl
+- lovable
+- white-circle
 title: "PolicyForge: execution-verified policy compilation with Qwen3-4B via clean Soup + Diff-KL-SMPO (Arm C)"
 description: >-
   PolicyForge compiles each version of an amended written policy once into an executable
@@ -81,9 +84,13 @@ finetune:
   post: "https://x.com/shreyashh_s/status/2132383173707489483"
 partner:
   used: >-
-    Modal ($408.73 across project), Nebius Token Factory ($71.22), Baseten ($105.28),
-    Google Colab (502.67 CU), and Vast.ai ($58.00+) for multi-seed SMPO/Diff-KL training,
-    matched offline vLLM evals, and the 5-point Qwen3.5-9B causal CoT-suppression ablation.
+    Modal ($408+ across project), Nebius Token Factory ($71.22), Baseten ($105.28), Firecrawl (680
+    credits across real-world policy scraping; 0 claimed for synthetic DATA-V6), Lovable (70.1
+    credits hosting the public interactive writeup and demo at https://policyforges.lovable.app),
+    White Circle (Halo 1.3.0 + 13,875+ live Guardrails API calls for curation/calibration/telemetry;
+    0 live calls in offline evals), Google Colab (502.67 CU), and Vast.ai ($58.00+) for multi-seed
+    SMPO/Diff-KL training, matched offline vLLM evals, and the 5-point Qwen3.5-9B causal
+    CoT-suppression ablation.
   url: "https://policyforges.lovable.app"
   video: ''
 final_review: true

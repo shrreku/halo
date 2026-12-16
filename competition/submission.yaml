@@ -4,6 +4,9 @@ partner_tracks:
 - modal
 - nebius
 - baseten
+- firecrawl
+- lovable
+- white-circle
 title: "PolicyForge: looped-recurrence BF16 precision forensics & zero-SFT EGCA-CISPO v2 on Inkling-2-Mini (P=3)"
 description: >-
   PolicyForge compiles amended written policies once into executable restricted-Python
@@ -23,7 +26,7 @@ run:
   command: "sh -c 'script=competition/policyforge/scripts/submission_eval.py; if [ ! -f \"$script\" ]; then script=/tmp/policyforge-ft-inkling/evaluator/scripts/submission_eval.py; fi; eng=$(python -c \"import importlib.util; print(\\\"vllm\\\" if importlib.util.find_spec(\\\"vllm\\\") else \\\"transformers\\\")\"); exec python \"$script\" smoke --root /tmp/policyforge-ft-inkling --arm tuned --engine \"$eng\" \"$@\"' policyforge"
   config: competition/policyforge/submission-config.json
   gpus: 1
-  hardware: H100 NVL
+  hardware: H100
   minutes: 4.0
 result:
   metric: Family-macro B1 four-decision pair success across three fresh dev seeds (matched H100 NVL)
@@ -79,9 +82,12 @@ finetune:
   post: "https://x.com/shreyashh_s/status/2132383173707489483"
 partner:
   used: >-
-    Modal ($408.73 across project), Nebius Token Factory ($71.22), Baseten ($105.28), and
-    Vast.ai ($58.00+) for matched H100 NVL and RTX PRO 6000 WS Inkling-2-Mini P=3 training
-    and BF16 retention forensics.
+    Modal ($408+ across project), Nebius Token Factory ($71.22), Baseten ($105.28), Firecrawl (680
+    credits across real-world policy scraping), Lovable (70.1 credits hosting the public interactive
+    writeup and demo at https://policyforges.lovable.app), White Circle (Halo 1.3.0 + 13,875+ live
+    Guardrails API calls for curation/calibration/telemetry; 0 live calls in offline evals), and
+    Vast.ai ($58.00+) for matched H100 NVL and RTX PRO 6000 WS Inkling-2-Mini P=3 training and BF16
+    retention forensics.
   url: "https://policyforges.lovable.app"
   video: ''
 final_review: true
